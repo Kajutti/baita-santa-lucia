@@ -63,6 +63,15 @@ App per segnare le prenotazioni sulla piantina dei tavoli, condivisa in tempo re
 3. Tu apri **Utenti** e premi **Approva**. Con **Rendi admin** fai admin tua sorella.
    Con **Disattiva** blocchi un utente (le sue prenotazioni restano, con il suo nome).
 
+## Password dimenticata
+Nella schermata di accesso, **Password dimenticata?** manda un link a **baitasantalucia@gmail.com**: da lì si sceglie
+l'utente e la nuova password. Chi legge quella mail può quindi cambiare la password di tutti.
+Da preparare una volta sola in Supabase:
+1. **SQL Editor** → incolla tutto `sql/03_password_dimenticata.sql` → **Run**.
+2. **Authentication → URL Configuration** → in **Site URL** scrivi `https://kajutti.github.io/baita-santa-lucia/` → *Save*.
+
+Supabase manda al massimo 2 mail all'ora, e solo a chi è membro dell'organizzazione (la mail del ristorante lo è).
+
 ## iPhone
 Apri l'indirizzo della web app con **Safari** → tasto **Condividi** → **Aggiungi alla schermata Home**.
 Funziona come un'app, con gli stessi dati in tempo reale.

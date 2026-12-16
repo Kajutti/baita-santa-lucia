@@ -191,11 +191,19 @@ function traduciErrore(e) {
   if (/Email not confirmed/i.test(m)) return 'Devi prima confermare la mail: controlla la posta.';
   if (/already registered|already been registered/i.test(m)) return 'Questa email è già registrata: usa "Accedi".';
   if (/Password should be at least/i.test(m)) return 'La password deve avere almeno 6 caratteri.';
+  if (/for security purposes/i.test(m)) return 'Hai appena chiesto una mail: aspetta un minuto e riprova.';
+  if (/email rate limit/i.test(m)) return 'Troppe mail richieste: riprova tra un\'ora.';
+  if (/email address .*not authorized/i.test(m)) return 'Supabase non può scrivere alla mail del ristorante: deve essere tra i membri dell\'organizzazione.';
+  if (/JWT expired|invalid JWT/i.test(m)) return 'Il link è scaduto: chiedine uno nuovo.';
   if (/rate limit/i.test(m)) return 'Troppi tentativi, riprova tra qualche minuto.';
   if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Nessuna connessione a internet.';
   if (/row-level security/i.test(m)) return 'Non hai il permesso (account non ancora approvato?).';
   return m;
 }
+
+// "Password dimenticata": il link arriva sempre qui e si apre nella web app (anche se si usa l'APK)
+const MAIL_RISTORANTE = 'baitasantalucia@gmail.com';
+const WEB_APP = 'https://kajutti.github.io/baita-santa-lucia/';
 
 function creaSupabase() {
   const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, {
@@ -206,6 +214,8 @@ function creaSupabase() {
     async sessione() { const { data } = await sb.auth.getSession(); return data.session ? { id: data.session.user.id, email: data.session.user.email } : null; },
     async accedi(email, pw) { const d = ok(await sb.auth.signInWithPassword({ email, password: pw })); return { id: d.user.id, email: d.user.email }; },
     async registrati(nome, email, pw) { const d = ok(await sb.auth.signUp({ email, password: pw, options: { data: { nome } } })); return d.session ? { id: d.user.id, email: d.user.email } : null; },
+    // manda alla mail del ristorante il link per scegliere una nuova password
+    async linkPassword() { ok(await sb.auth.signInWithOtp({ email: MAIL_RISTORANTE, options: { shouldCreateUser: true, emailRedirectTo: WEB_APP } })); },
     async esci() { if (canaleOnline) { await sb.removeChannel(canaleOnline); canaleOnline = null; } await sb.auth.signOut(); },
     async leggi(tab, f = {}) {
       let q = sb.from(tab).select('*');
@@ -924,6 +934,7 @@ function descriviStorico(s) {
     const cambi = ['stato', 'ruolo', 'nome'].filter((k) => s.prima && s.dopo && s.prima[k] !== s.dopo[k]).map((k) => `${k}: ${esc(s.prima[k])} → ${esc(s.dopo[k])}`);
     return `modificato utente <b>${esc(r.nome)}</b> · ${cambi.join(' · ')}`;
   }
+  if (s.tabella === 'password') return `cambiata la password di <b>${esc(r.nome)}</b>`;
   return esc(s.azione + ' ' + s.tabella);
 }
 function vistaStorico() {
@@ -1032,8 +1043,51 @@ function renderLogin(err) {
     <label>Password ${reg ? '(almeno 6 caratteri)' : ''}</label><input id="l-pw" type="password" autocomplete="${reg ? 'new-password' : 'current-password'}">
     <div class="err">${err ? esc(err) : ''}</div>
     <button class="btn full" data-a="${reg ? 'registrati' : 'accedi'}">${reg ? 'Registrati' : 'Accedi'}</button>
+    ${reg || PROVA ? '' : '<button class="link" data-a="dimenticata">Password dimenticata?</button>'}
     <button class="link" data-a="cambialogin">${reg ? 'Hai già un account? Accedi' : 'Nuovo utente? Registrati'}</button></div>`;
 }
+const MARCHIO = '<div class="marchio"><div class="logo">Baita Santa Lucia</div><small>Password dimenticata</small></div>';
+function renderDimenticata(err, inviata) {
+  $('#app').innerHTML = `<div class="login">${MARCHIO}
+    ${inviata ? `<div class="avviso giallo">Mail inviata a <b>${MAIL_RISTORANTE}</b>.<br>Aprila, tocca il link e scegli la nuova password. Il link vale un'ora e si usa una volta sola. Se non la vedi, guarda nello spam.</div>`
+    : `<div class="avviso giallo">Mandiamo un link alla mail del ristorante, <b>${MAIL_RISTORANTE}</b>. Da lì si sceglie una nuova password.</div>
+    <div class="err">${err ? esc(err) : ''}</div>
+    <button class="btn full" data-a="mandalink">Manda il link</button>`}
+    <button class="link" data-a="tornalogin">Torna all'accesso</button></div>`;
+}
+
+// Pagina aperta dal link della mail. Il permesso resta solo in memoria: non si entra nell'app come ristorante.
+let recupero = null;
+function leggiLink() {
+  const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const token = h.get('access_token'), errore = h.get('error_code') || h.get('error');
+  if (!token && !errore) return null;
+  history.replaceState(null, '', location.pathname + '#/');
+  return { token, errore };
+}
+async function rpcRecupero(nome, dati) {
+  const r = await fetch(`${CFG.SUPABASE_URL}/rest/v1/rpc/${nome}`, { method: 'POST', body: JSON.stringify(dati || {}),
+    headers: { 'Content-Type': 'application/json', apikey: CFG.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + recupero.token } });
+  const t = await r.text(), j = t ? JSON.parse(t) : null;
+  if (!r.ok) throw j || new Error('Errore ' + r.status);
+  return j;
+}
+async function avvioRecupero(link) {
+  recupero = link;
+  if (!link.token) { renderDimenticata('Il link è scaduto o è già stato usato: chiedine uno nuovo.'); return; }
+  try { recupero.utenti = await rpcRecupero('utenti_recupero'); renderNuovaPassword(); }
+  catch (e) { renderDimenticata(traduciErrore(e)); }
+}
+function renderNuovaPassword(err, scelto) {
+  $('#app').innerHTML = `<div class="login">${MARCHIO}
+    <label>Di chi è la password?</label><select id="r-utente"><option value="">Scegli…</option>${recupero.utenti.map((u) =>
+      `<option value="${esc(u.id)}" ${u.id === scelto ? 'selected' : ''}>${esc(u.nome)} (${esc(u.email || '')})</option>`).join('')}</select>
+    <label>Nuova password (almeno 6 caratteri)</label><input id="r-pw" type="password" autocomplete="new-password">
+    <label>Ripeti la nuova password</label><input id="r-pw2" type="password" autocomplete="new-password">
+    <div class="err">${err ? esc(err) : ''}</div>
+    <button class="btn full" data-a="salvapassword">Salva la nuova password</button></div>`;
+}
+
 function renderAttesa() {
   const off = S.profilo && S.profilo.stato === 'disattivato';
   $('#app').innerHTML = `${barra('Baita Santa Lucia', '')}<main><div class="avviso giallo" style="margin-top:20px">
@@ -1068,6 +1122,26 @@ const AZ = {
   'conf-si': () => S.sheet.res(true),
   'conf-no': () => S.sheet.res(false),
   cambialogin: () => { modoLogin = modoLogin === 'accedi' ? 'registrati' : 'accedi'; renderLogin(); },
+  dimenticata: () => renderDimenticata(),
+  tornalogin: () => { modoLogin = 'accedi'; renderLogin(); },
+  async mandalink(el) {
+    el.disabled = true;
+    try { await DB.linkPassword(); renderDimenticata('', true); } catch (e) { renderDimenticata(traduciErrore(e)); }
+  },
+  async salvapassword(el) {
+    const id = val('r-utente'), pw = $('#r-pw').value, u = recupero.utenti.find((x) => x.id === id);
+    if (!u) { renderNuovaPassword('Scegli di chi è la password.'); return; }
+    if (pw.length < 6) { renderNuovaPassword('La password deve avere almeno 6 caratteri.', id); return; }
+    if (pw !== $('#r-pw2').value) { renderNuovaPassword('Le due password non sono uguali.', id); return; }
+    el.disabled = true;
+    try {
+      await rpcRecupero('reimposta_password', { utente_id: id, nuova: pw });
+      recupero = null;
+      $('#app').innerHTML = `<div class="login">${MARCHIO}<div class="avviso giallo">Password di <b>${esc(u.nome)}</b> cambiata.<br>Ora si entra con <b>${esc(u.email || '')}</b> e la nuova password, qui o nell'app sul telefono.</div>
+        <button class="btn full" data-a="ricomincia">Vai all'accesso</button></div>`;
+    } catch (e) { renderNuovaPassword(traduciErrore(e), id); }
+  },
+  ricomincia: () => location.reload(),
   async accedi() {
     try { S.utente = await DB.accedi(val('l-email'), $('#l-pw').value); await avvioUtente(); }
     catch (e) { renderLogin(traduciErrore(e)); }
@@ -1323,6 +1397,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
    --------------------------------------------------------------------- */
 (async function avvio() {
   $('#app').innerHTML = '<div class="login"><div class="marchio"><div class="logo">Baita Santa Lucia</div><small>caricamento…</small></div></div>';
+  const link = PROVA ? null : leggiLink();
+  if (link) { await avvioRecupero(link); return; }
   DB.ascolta(() => { if (S.utente) ricaricaPresto(); });
   try {
     S.utente = await DB.sessione();
