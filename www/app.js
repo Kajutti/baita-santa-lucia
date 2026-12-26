@@ -623,8 +623,8 @@ function render(daRealtime) {
   else if (r.v === 'statistiche' && isAdmin()) { app.innerHTML = vistaStatistiche(); if (!daRealtime && S.stat.dati === null) caricaStatistiche(); }
   else if (r.v === 'storico' && isAdmin()) { app.innerHTML = vistaStorico(); if (!daRealtime) caricaStorico(); }
   else if (r.v === 'cestino') { app.innerHTML = vistaCestino(); caricaCestino(); }
-  else if (r.v === 'ordini' && isAdmin()) { app.innerHTML = vistaOrdini(); if (!daRealtime && (S.ordini === null || S.ordini === 'manca')) caricaOrdini(); }
-  else if (r.v === 'note') { app.innerHTML = vistaNote(); if (!daRealtime && (S.blocco === null || S.blocco === 'manca')) caricaNote(); }
+  else if (r.v === 'ordini' && isAdmin()) { app.innerHTML = vistaOrdini(); if (!daRealtime && (S.ordini === null || typeof S.ordini === 'string')) caricaOrdini(); }
+  else if (r.v === 'note') { app.innerHTML = vistaNote(); if (!daRealtime && (S.blocco === null || typeof S.blocco === 'string')) caricaNote(); }
   else app.innerHTML = vistaHome();
   if (daRealtime) { window.scrollTo(0, y); const m2 = document.querySelector('.mapwrap'); if (m2) m2.scrollLeft = mx; } else window.scrollTo(0, 0);
   if (daRealtime && sheetAperto && S.sheet && S.sheet.tipo === 'tavolo') renderSheet();
@@ -1082,7 +1082,7 @@ async function caricaOrdini() {
   try {
     const [righe, tit] = await Promise.all([DB.leggi('ordini'), DB.titolare().catch(() => false)]);
     S.ordini = righe; S.titolare = tit;
-  } catch (e) { S.ordini = /ordini|does not exist|schema cache/i.test((e && e.message) || '') ? 'manca' : []; if (S.ordini !== 'manca') toast(traduciErrore(e)); }
+  } catch (e) { S.ordiniErr = (e && (e.message || e.code)) || String(e); S.ordini = /does not exist|schema cache|PGRST205|42P01/i.test(S.ordiniErr + ' ' + (e && e.code)) ? 'manca' : 'errore'; }
   if (rotta().v === 'ordini') { const y = window.scrollY; $('#app').innerHTML = vistaOrdini(); window.scrollTo(0, y); }
 }
 let ordiniTimer = null;
@@ -1113,6 +1113,7 @@ function vistaOrdini() {
     <img class="logonote" src="icon-192.png" alt="Baita Santa Lucia"><h1>Ordini<small>✖ rossa = da ordinare · ✔ verde = ordinato</small></h1></div>${PROVA ? BANNER_PROVA : ''}<main>`;
   if (S.ordini === null) return h + '<div class="vuoto">Caricamento…</div></main>';
   if (S.ordini === 'manca') return h + '<div class="avviso giallo">Gli ordini non sono ancora attivi nel database: esegui una volta il file <b>sql/05_ordini.sql</b> in Supabase (SQL Editor → Run).</div></main>';
+  if (S.ordini === 'errore') return h + `<div class="avviso">Gli ordini non si aprono. Errore del database:<br><b>${esc(S.ordiniErr)}</b></div></main>`;
   h += `<label class="spunta" style="margin:0 0 10px"><input type="checkbox" data-a="filtroordini" ${S.soloDaOrdinare ? 'checked' : ''}> Mostra solo quello da ordinare</label>`;
   h += listaOrdini(S.utente.id, true);
   if (S.titolare) {
@@ -1126,7 +1127,7 @@ function vistaOrdini() {
 const COLORI_NOTA = { bianco: '#ffffff', verde: '#e3f1e0', azzurro: '#e2eef8', lilla: '#ece6f6', pesca: '#fbe7d8', crema: '#f7f0d2' };
 async function caricaNote() {
   try { S.blocco = await DB.leggi('blocco_note'); }
-  catch (e) { S.blocco = /blocco_note|does not exist|schema cache/i.test((e && e.message) || '') ? 'manca' : []; if (S.blocco !== 'manca') toast(traduciErrore(e)); }
+  catch (e) { S.bloccoErr = (e && (e.message || e.code)) || String(e); S.blocco = /does not exist|schema cache|PGRST205|42P01/i.test(S.bloccoErr + ' ' + (e && e.code)) ? 'manca' : 'errore'; }
   if (rotta().v === 'note') { $('#app').innerHTML = vistaNote(); }
 }
 let noteTimer = null;
@@ -1139,7 +1140,8 @@ function noteOrdinate() {
 }
 function elencoNote() {
   if (S.blocco === null) return '<div class="vuoto">Caricamento…</div>';
-  if (S.blocco === 'manca') return '<div class="avviso giallo">Il blocco note non è ancora attivo nel database: un admin deve eseguire una volta il file <b>sql/04_blocco_note.sql</b> in Supabase (SQL Editor → Run).</div>';
+  if (S.blocco === 'manca') return `<div class="avviso giallo">Il blocco note non è ancora attivo nel database: un admin deve eseguire una volta il file <b>sql/04_blocco_note.sql</b> in Supabase (SQL Editor → Run).<br><small>${esc(S.bloccoErr || '')}</small></div>`;
+  if (S.blocco === 'errore') return `<div class="avviso">Il blocco note non si apre. Errore del database:<br><b>${esc(S.bloccoErr)}</b><br><button class="btn small" data-a="vai" data-h="#/">Indietro</button></div>`;
   const lista = noteOrdinate();
   if (!lista.length) return `<div class="vuoto">${S.cercaNote ? 'Nessuna nota trovata.' : 'Nessuna nota. Premi “+ Nuova nota” per scriverne una.'}</div>`;
   return lista.map((n) => `<div class="nota" style="background:${COLORI_NOTA[n.colore] || '#fff'}" data-a="modblocco" data-id="${n.id}">
@@ -1151,7 +1153,7 @@ function vistaNote() {
   let h = `<div class="top"><button class="ico" data-a="indietro" aria-label="Indietro">←</button>
     <img class="logonote" src="icon-192.png" alt="Baita Santa Lucia"><h1>Blocco note<small>condiviso con tutto lo staff</small></h1></div>${PROVA ? BANNER_PROVA : ''}<main>`;
   h += `<div class="cercanote"><input id="cerca-note" type="search" placeholder="🔍 Cerca nelle note" value="${esc(S.cercaNote)}" autocomplete="off"></div>`;
-  if (S.blocco !== 'manca') h += '<button class="btn full" data-a="nuovablocco" style="margin:0 0 12px">+ Nuova nota</button>';
+  if (Array.isArray(S.blocco)) h += '<button class="btn full" data-a="nuovablocco" style="margin:0 0 12px">+ Nuova nota</button>';
   h += `<div id="elenco-note" class="note">${elencoNote()}</div>`;
   return h + '</main>';
 }
