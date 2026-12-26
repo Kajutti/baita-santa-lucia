@@ -239,6 +239,7 @@ function creaSupabase() {
       return out;
     },
     async ripristina(id) { ok(await sb.rpc('ripristina', { sid: id })); },
+    async titolare() { return !!ok(await sb.rpc('sono_titolare')); },
     // chi è collegato adesso (Realtime Presence)
     online(io, cb) {
       if (canaleOnline) { sb.removeChannel(canaleOnline); canaleOnline = null; }
@@ -257,6 +258,7 @@ function creaSupabase() {
       for (const t of ['prenotazioni', 'assetti', 'agenda', 'profili']) ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => cb(t));
       ch.subscribe();
       // canale a parte per il blocco note: se la tabella non c'è ancora non disturba gli altri
+      sb.channel('baita-ordini').on('postgres_changes', { event: '*', schema: 'public', table: 'ordini' }, () => cb('ordini')).subscribe();
       sb.channel('baita-note').on('postgres_changes', { event: '*', schema: 'public', table: 'blocco_note' }, () => cb('blocco_note')).subscribe();
     }
   };
@@ -265,7 +267,7 @@ function creaSupabase() {
 function creaProva() {
   const K = 'baita_prova_v1';
   const carica = () => { try { return JSON.parse(localStorage.getItem(K)) || {}; } catch (e) { return {}; } };
-  let D = Object.assign({ utenti: [], profili: [], prenotazioni: [], assetti: [], agenda: [], storico: [], blocco_note: [], sess: null }, carica());
+  let D = Object.assign({ utenti: [], profili: [], prenotazioni: [], assetti: [], agenda: [], storico: [], blocco_note: [], ordini: [], sess: null }, carica());
   const canale = 'BroadcastChannel' in window ? new BroadcastChannel('baita') : null;
   let ascoltatore = null;
   const salva = (tab) => {
@@ -340,6 +342,7 @@ function creaProva() {
     },
     online(io, cb) { cb(io ? [{ id: io.id, nome: io.nome }] : []); },
     async prenotazioniPeriodo(da, a) { return this.leggi('prenotazioni', { da, a }); },
+    async titolare() { const a = D.profili.filter((p) => p.ruolo === 'admin' && p.stato === 'attivo').sort((x, y) => (x.creato_il || '').localeCompare(y.creato_il || ''))[0]; return !!a && a.id === D.sess; },
     ascolta(cb) { ascoltatore = cb; }
   };
 }
@@ -353,7 +356,8 @@ const S = {
   utente: null, profilo: null, profili: {},
   pren: [], assetti: [], agenda: [], storico: [], cestino: null, online: [], stat: { per: 'mese', da: '', a: '', dati: null, elenco: false },
   zoom: false, mese: null, giornoAgenda: null, filtroStorico: '',
-  blocco: null, cercaNote: '',   // blocco note: null = caricamento, 'manca' = tabella non ancora creata
+  blocco: null, cercaNote: '',
+  ordini: null, titolare: false, soloDaOrdinare: false,   // ordini: null = caricamento, 'manca' = tabella non creata   // blocco note: null = caricamento, 'manca' = tabella non ancora creata
   sheet: null           // contenuto del foglio aperto
 };
 const isAdmin = () => S.profilo && S.profilo.ruolo === 'admin' && S.profilo.stato === 'attivo';
@@ -550,6 +554,7 @@ function rotta() {
   if (h[0] === 'storico') return { v: 'storico' };
   if (h[0] === 'cestino') return { v: 'cestino' };
   if (h[0] === 'note') return { v: 'note' };
+  if (h[0] === 'ordini') return { v: 'ordini' };
   return { v: 'home' };
 }
 const vai = (h) => { if (location.hash === h) render(); else location.hash = h; };
@@ -618,6 +623,7 @@ function render(daRealtime) {
   else if (r.v === 'statistiche' && isAdmin()) { app.innerHTML = vistaStatistiche(); if (!daRealtime && S.stat.dati === null) caricaStatistiche(); }
   else if (r.v === 'storico' && isAdmin()) { app.innerHTML = vistaStorico(); if (!daRealtime) caricaStorico(); }
   else if (r.v === 'cestino') { app.innerHTML = vistaCestino(); caricaCestino(); }
+  else if (r.v === 'ordini' && isAdmin()) { app.innerHTML = vistaOrdini(); if (!daRealtime && S.ordini === null) caricaOrdini(); }
   else if (r.v === 'note') { app.innerHTML = vistaNote(); if (!daRealtime && S.blocco === null) caricaNote(); }
   else app.innerHTML = vistaHome();
   if (daRealtime) { window.scrollTo(0, y); const m2 = document.querySelector('.mapwrap'); if (m2) m2.scrollLeft = mx; } else window.scrollTo(0, 0);
@@ -631,6 +637,7 @@ function vistaHome() {
     <div class="chi"><span class="io">👤 ${esc(S.profilo.nome)}</span><span id="online" class="online">${testoOnline()}</span></div></div>${PROVA ? BANNER_PROVA : ''}`;
   h += '<main><div class="menu">';
   h += '<button data-a="vai" data-h="#/agenda">📅 Agenda</button><button data-a="vai" data-h="#/note">📝 Blocco note</button>';
+  if (isAdmin()) h += '<button data-a="vai" data-h="#/ordini">🛒 Ordini</button>';
   if (isAdmin()) h += '<button data-a="vai" data-h="#/utenti">👥 Utenti</button><button data-a="vai" data-h="#/storico">🕘 Storico</button><button data-a="vai" data-h="#/statistiche">📊 Statistiche</button>';
   h += '<button data-a="vai" data-h="#/cestino">🗑 Cestino</button>';
   h += '<button data-a="esci">⎋ Esci</button></div>';
@@ -823,6 +830,14 @@ function renderSheet() {
       <label>Note</label><textarea id="f-note" placeholder="allergie, compleanno, cane…">${esc(p.note || '')}</textarea>
       <div class="err" id="f-err"></div>
       <div class="azioni"><button class="btn sec" data-a="annullaform">Annulla</button><button class="btn" data-a="salvapren">Salva</button></div>`;
+  } else if (s.tipo === 'formordine') {
+    const o = s.o;
+    h += `<h3>Modifica articolo</h3><div class="sub">Lista di ${esc(o.lista_di === S.utente.id ? 'te' : nomeUtente(o.lista_di))}</div>
+      <label>Articolo</label><input id="o-art" value="${esc(o.articolo)}" autocomplete="off">
+      <div class="m" style="margin-top:8px">Aggiunto da <b>${esc(nomeUtente(o.creato_da))}</b> il ${quando(o.creato_il)}</div>
+      <div class="err" id="o-err"></div>
+      <div class="azioni"><button class="btn sec" data-a="chiudi">Annulla</button><button class="btn" data-a="salvaordine">Salva</button></div>
+      <div class="azioni"><button class="btn rosso" data-a="delordine">Togli dalla lista</button></div>`;
   } else if (s.tipo === 'formblocco') {
     const n = s.n;
     h += `<div class="testasheet"><img class="logonote" src="icon-192.png" alt=""><h3>${n.id ? 'Modifica nota' : 'Nuova nota'}</h3></div>
@@ -1062,6 +1077,51 @@ function vistaCestino() {
   return h + '</main>';
 }
 
+/* ---------- ORDINI (lista personale di ogni admin; il titolare le vede tutte) ---------- */
+async function caricaOrdini() {
+  try {
+    const [righe, tit] = await Promise.all([DB.leggi('ordini'), DB.titolare().catch(() => false)]);
+    S.ordini = righe; S.titolare = tit;
+  } catch (e) { S.ordini = /ordini|does not exist|schema cache/i.test((e && e.message) || '') ? 'manca' : []; if (S.ordini !== 'manca') toast(traduciErrore(e)); }
+  if (rotta().v === 'ordini') { const y = window.scrollY; $('#app').innerHTML = vistaOrdini(); window.scrollTo(0, y); }
+}
+let ordiniTimer = null;
+function ricaricaOrdini() { clearTimeout(ordiniTimer); ordiniTimer = setTimeout(() => { if (S.ordini !== null || rotta().v === 'ordini') caricaOrdini(); }, 250); }
+const PESO_STATO = { da_ordinare: 0, niente: 1, ordinato: 2 };
+function listaOrdini(chi, mia) {
+  const tutte = (Array.isArray(S.ordini) ? S.ordini : []).filter((o) => o.lista_di === chi);
+  const voci = tutte.filter((o) => !S.soloDaOrdinare || o.stato === 'da_ordinare')
+    .sort((a, b) => PESO_STATO[a.stato] - PESO_STATO[b.stato] || a.articolo.localeCompare(b.articolo, 'it'));
+  const nDa = tutte.filter((o) => o.stato === 'da_ordinare').length;
+  let h = `<section class="lista-ordini"><div class="testa-ordini"><h2>${mia ? 'I miei ordini' : '🛒 ' + esc(nomeUtente(chi))}</h2>
+    <span class="conta ${nDa ? 'rosso' : ''}">${nDa ? `✖ ${nDa} da ordinare` : 'niente da ordinare'}</span></div>
+    <div class="aggiungi"><input id="add-${chi}" placeholder="Aggiungi articolo (es. Pane per canederli)" autocomplete="off" data-lista="${chi}">
+    <button class="btn" data-a="addordine" data-lista="${chi}" aria-label="Aggiungi">+</button></div>`;
+  if (!voci.length) h += `<div class="vuoto">${tutte.length ? 'Niente da ordinare 👍' : 'Lista vuota: scrivi sopra le cose che ordini di solito.'}</div>`;
+  voci.forEach((o) => {
+    const chiStato = o.stato !== 'niente' && o.stato_il ? `${o.stato === 'ordinato' ? 'ordinato' : 'segnato'} da ${esc(nomeUtente(o.stato_da))} il ${quando(o.stato_il)}` : '';
+    h += `<div class="voce ${o.stato}">
+      <button class="qx ${o.stato === 'da_ordinare' ? 'on' : ''}" data-a="statoordine" data-id="${o.id}" data-s="da_ordinare" aria-label="Da ordinare">✖</button>
+      <button class="qv ${o.stato === 'ordinato' ? 'on' : ''}" data-a="statoordine" data-id="${o.id}" data-s="ordinato" aria-label="Ordinato">✔</button>
+      <div class="art" data-a="modordine" data-id="${o.id}"><div>${esc(o.articolo)}</div>${chiStato ? `<small>${chiStato}</small>` : ''}</div></div>`;
+  });
+  if (nDa) h += `<button class="btn small sec" data-a="condordini" data-lista="${chi}" style="margin-top:8px">📤 Condividi la lista da ordinare</button>`;
+  return h + '</section>';
+}
+function vistaOrdini() {
+  let h = `<div class="top"><button class="ico" data-a="indietro" aria-label="Indietro">←</button>
+    <img class="logonote" src="icon-192.png" alt="Baita Santa Lucia"><h1>Ordini<small>✖ rossa = da ordinare · ✔ verde = ordinato</small></h1></div>${PROVA ? BANNER_PROVA : ''}<main>`;
+  if (S.ordini === null) return h + '<div class="vuoto">Caricamento…</div></main>';
+  if (S.ordini === 'manca') return h + '<div class="avviso giallo">Gli ordini non sono ancora attivi nel database: esegui una volta il file <b>sql/05_ordini.sql</b> in Supabase (SQL Editor → Run).</div></main>';
+  h += `<label class="spunta" style="margin:0 0 10px"><input type="checkbox" data-a="filtroordini" ${S.soloDaOrdinare ? 'checked' : ''}> Mostra solo quello da ordinare</label>`;
+  h += listaOrdini(S.utente.id, true);
+  if (S.titolare) {
+    Object.values(S.profili).filter((p) => p.id !== S.utente.id && p.ruolo === 'admin' && p.stato === 'attivo')
+      .sort((a, b) => a.nome.localeCompare(b.nome)).forEach((p) => { h += listaOrdini(p.id, false); });
+  }
+  return h + '</main>';
+}
+
 /* ---------- BLOCCO NOTE (condiviso da tutto lo staff) ---------- */
 const COLORI_NOTA = { bianco: '#ffffff', verde: '#e3f1e0', azzurro: '#e2eef8', lilla: '#ece6f6', pesca: '#fbe7d8', crema: '#f7f0d2' };
 async function caricaNote() {
@@ -1222,7 +1282,7 @@ const AZ = {
   },
   async esci() {
     if (Notif) { try { const pend = await Notif.getPending(); if (pend.notifications.length) await Notif.cancel({ notifications: pend.notifications.map((n) => ({ id: n.id })) }); } catch (e) { console.warn(e); } }
-    await DB.esci(); S.online = []; S.utente = null; S.profilo = null; history.replaceState(null, '', '#/'); renderLogin(); },
+    await DB.esci(); S.online = []; S.utente = null; S.profilo = null; S.ordini = null; S.titolare = false; S.blocco = null; history.replaceState(null, '', '#/'); renderLogin(); },
   async riprova() { await avvioUtente(); },
 
   tavolo(el) { const r = rotta(); S.sheet = { tipo: 'tavolo', data: r.data, serv: r.serv, id: el.dataset.id }; apriSheet(); },
@@ -1390,6 +1450,39 @@ const AZ = {
     try { await DB.elimina('agenda', n.id); await caricaDati(); toast('Nota eliminata'); render(true); } catch (e) { toast(traduciErrore(e)); }
   },
 
+  // ordini
+  async addordine(el) {
+    const chi = el.dataset.lista, inp = document.getElementById('add-' + chi), testo = (inp.value || '').trim();
+    if (!testo) { inp.focus(); return; }
+    const doppio = (S.ordini || []).find((o) => o.lista_di === chi && o.articolo.toLowerCase() === testo.toLowerCase());
+    if (doppio) { toast('È già nella lista: segnalo con la ✖ rossa'); inp.value = ''; return; }
+    try { await DB.inserisci('ordini', { lista_di: chi, articolo: testo, stato: 'da_ordinare' }); await caricaOrdini(); const n = document.getElementById('add-' + chi); if (n) n.focus(); }
+    catch (e) { toast(traduciErrore(e)); }
+  },
+  async statoordine(el) {
+    const o = (S.ordini || []).find((x) => x.id === el.dataset.id); if (!o) return;
+    const nuovo = o.stato === el.dataset.s ? 'niente' : el.dataset.s;   // ripremere toglie il segno
+    o.stato = nuovo; const y = window.scrollY; $('#app').innerHTML = vistaOrdini(); window.scrollTo(0, y);
+    try { await DB.aggiorna('ordini', o.id, { stato: nuovo }); await caricaOrdini(); } catch (e) { toast(traduciErrore(e)); await caricaOrdini(); }
+  },
+  modordine(el) { const o = (S.ordini || []).find((x) => x.id === el.dataset.id); if (!o) return; S.sheet = { tipo: 'formordine', o: Object.assign({}, o) }; apriSheet(); },
+  async salvaordine(el) {
+    const art = val('o-art'); if (!art) { $('#o-err').textContent = 'Scrivi il nome dell\'articolo.'; return; }
+    el.disabled = true;
+    try { await DB.aggiorna('ordini', S.sheet.o.id, { articolo: art }); chiudiSheet(); await caricaOrdini(); } catch (e) { el.disabled = false; $('#o-err').textContent = traduciErrore(e); }
+  },
+  async delordine() {
+    const o = S.sheet.o;
+    if (!(await chiedi(`Togliere “${o.articolo}” dalla lista?`, 'Togli', true))) return;
+    try { await DB.elimina('ordini', o.id); chiudiSheet(); await caricaOrdini(); } catch (e) { toast(traduciErrore(e)); }
+  },
+  async condordini(el) {
+    const chi = el.dataset.lista;
+    const voci = (S.ordini || []).filter((o) => o.lista_di === chi && o.stato === 'da_ordinare').map((o) => '• ' + o.articolo).sort((a, b) => a.localeCompare(b, 'it'));
+    const testo = `Ordine Baita Santa Lucia\n${voci.join('\n')}`;
+    try { if (navigator.share) await navigator.share({ title: 'Ordine Baita Santa Lucia', text: testo }); else { await navigator.clipboard.writeText(testo); toast('Lista copiata'); } } catch (e) { /* annullato */ }
+  },
+
   // blocco note
   nuovablocco() { S.sheet = { tipo: 'formblocco', n: { colore: 'bianco', fissata: false } }; apriSheet(); setTimeout(() => { const t = $('#b-testo'); if (t) t.focus(); }, 60); },
   modblocco(el) { const n = (Array.isArray(S.blocco) ? S.blocco : []).find((x) => x.id === el.dataset.id); if (!n) return; S.sheet = { tipo: 'formblocco', n: Object.assign({}, n) }; apriSheet(); },
@@ -1458,6 +1551,7 @@ document.addEventListener('click', (ev) => {
 document.addEventListener('change', (ev) => {
   const el = ev.target;
   if (el.dataset && el.dataset.a === 'assetto') AZ.assetto(el);
+  if (el.dataset && el.dataset.a === 'filtroordini') { S.soloDaOrdinare = el.checked; $('#app').innerHTML = vistaOrdini(); }
   if (el.dataset && el.dataset.a === 'filtrost') { S.filtroStorico = el.value; $('#app').innerHTML = vistaStorico(); }
   if (el.dataset && el.dataset.a === 'statper') {
     S.stat.per = el.value;
@@ -1474,6 +1568,7 @@ document.addEventListener('input', (ev) => {
   if (ev.target.id === 'cerca-note') { S.cercaNote = ev.target.value; const e = $('#elenco-note'); if (e) e.innerHTML = elencoNote(); }
 });
 document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && ev.target.dataset && ev.target.dataset.lista) { ev.preventDefault(); AZ.addordine(ev.target); return; }
   if (ev.key === 'Enter' && ev.target.id === 'l-pw') AZ[modoLogin === 'registrati' ? 'registrati' : 'accedi']();
 });
 $('#sheet-bg').addEventListener('click', () => {
@@ -1494,7 +1589,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
   $('#app').innerHTML = '<div class="login"><div class="marchio"><div class="logo">Baita Santa Lucia</div><small>caricamento…</small></div></div>';
   const link = PROVA ? null : leggiLink();
   if (link) { await avvioRecupero(link); return; }
-  DB.ascolta((t) => { if (!S.utente) return; if (t === 'blocco_note') ricaricaNote(); else ricaricaPresto(); });
+  DB.ascolta((t) => { if (!S.utente) return; if (t === 'blocco_note') ricaricaNote(); else if (t === 'ordini') ricaricaOrdini(); else ricaricaPresto(); });
   try {
     S.utente = await DB.sessione();
     if (S.utente) await avvioUtente(); else renderLogin();

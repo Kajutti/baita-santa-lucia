@@ -86,3 +86,7 @@ Funziona come un'app, con gli stessi dati in tempo reale.
 ## Blocco note
 Dalla home, **📝 Blocco note**: note condivise con tutto lo staff (titolo, testo, colore, 📌 in evidenza), con ricerca, chi le ha scritte o modificate, storico e recupero dal Cestino.
 Per attivarlo esegui una volta `sql/04_blocco_note.sql` in Supabase (SQL Editor → New query → Run).
+
+## Ordini
+Dalla home (solo admin), **🛒 Ordini**: ogni admin ha la sua lista che resta salvata. Per ogni articolo: **✖ rossa** = da ordinare, **✔ verde** = ordinato (ripremere toglie il segno). Il titolare (il primo admin registrato) vede anche le liste degli altri admin, es. *Annelise*; il cameriere non vede niente. Tasto **Condividi** per mandare la lista da ordinare.
+Per attivarlo esegui una volta `sql/05_ordini.sql` in Supabase (SQL Editor → New query → Run).

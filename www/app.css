@@ -227,3 +227,19 @@ h3.sez{font-size:15px;margin:16px 0 4px}
 .colori .col.on{outline:3px solid var(--verde);outline-offset:2px}
 .spunta{display:flex;align-items:center;gap:8px;color:var(--testo);font-size:15px;margin-top:14px}
 .spunta input{width:22px;height:22px}
+
+/* ordini */
+.lista-ordini{background:#fff;border:1px solid var(--linea);border-radius:14px;padding:12px;margin-bottom:14px}
+.testa-ordini{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.testa-ordini h2{margin:0;font-size:18px;color:var(--verde)}
+.conta{font-size:13px;color:var(--grigio)}.conta.rosso{color:#d40000;font-weight:700}
+.aggiungi{display:flex;gap:8px;margin:10px 0}
+.aggiungi .btn{width:52px;font-size:24px;padding:0;flex:none}
+.voce{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #f0ebda}
+.voce .art{flex:1;cursor:pointer;font-size:16px;min-width:0;overflow-wrap:anywhere}
+.voce .art small{display:block;color:var(--grigio);font-size:12px;margin-top:2px}
+.voce.ordinato .art div{color:#5d7a5f;text-decoration:line-through}
+.voce.da_ordinare .art div{font-weight:700;color:#b00000}
+.qx,.qv{width:42px;height:42px;flex:none;border-radius:9px;border:2px solid #c9c1a6;background:#fff;color:transparent;font-size:24px;font-weight:900;line-height:1;padding:0}
+.qx.on{border-color:#e00000;background:#ffe8e8;color:#e00000}
+.qv.on{border-color:#1e9e3a;background:#e4f7e8;color:#1e9e3a}
