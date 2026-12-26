@@ -89,6 +89,7 @@ Per attivarlo esegui una volta `sql/04_blocco_note.sql` in Supabase (SQL Editor 
 
 ## Ordini
 Dalla home (solo admin), **🛒 Ordini**: ogni admin ha la sua lista che resta salvata. Per ogni articolo: **✖ rossa** = da ordinare, **✔ verde** = ordinato (ripremere toglie il segno). Il titolare (il primo admin registrato) vede anche le liste degli altri admin, es. *Annelise*; il cameriere non vede niente. Tasto **Condividi** per mandare la lista da ordinare.
+Articoli sempre in **ordine alfabetico**, **✏️** per correggerli e mettere il **fornitore abituale**. Quando metti la ✔ verde scrivi **quantità e fornitore**: tutto finisce nel **📒 Registro ordini** (cosa, quanto, da chi, quando, chi), con ricerca. Serve anche `sql/07_quantita_ordini.sql`.
 Per attivarlo esegui una volta `sql/05_ordini.sql` in Supabase (SQL Editor → New query → Run).
 
 ## Scrittura a mano e note sui tavoli

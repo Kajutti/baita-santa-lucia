@@ -260,6 +260,7 @@ function creaSupabase() {
       ch.subscribe();
       // canale a parte per il blocco note: se la tabella non c'è ancora non disturba gli altri
       sb.channel('baita-ordini').on('postgres_changes', { event: '*', schema: 'public', table: 'ordini' }, () => cb('ordini')).subscribe();
+      sb.channel('baita-ordini-fatti').on('postgres_changes', { event: '*', schema: 'public', table: 'ordini_fatti' }, () => cb('ordini')).subscribe();
       sb.channel('baita-note').on('postgres_changes', { event: '*', schema: 'public', table: 'blocco_note' }, () => cb('blocco_note')).subscribe();
     }
   };
@@ -268,7 +269,7 @@ function creaSupabase() {
 function creaProva() {
   const K = 'baita_prova_v1';
   const carica = () => { try { return JSON.parse(localStorage.getItem(K)) || {}; } catch (e) { return {}; } };
-  let D = Object.assign({ utenti: [], profili: [], prenotazioni: [], assetti: [], agenda: [], storico: [], blocco_note: [], ordini: [], sess: null }, carica());
+  let D = Object.assign({ utenti: [], profili: [], prenotazioni: [], assetti: [], agenda: [], storico: [], blocco_note: [], ordini: [], ordini_fatti: [], sess: null }, carica());
   const canale = 'BroadcastChannel' in window ? new BroadcastChannel('baita') : null;
   let ascoltatore = null;
   const salva = (tab) => {
@@ -358,7 +359,7 @@ const S = {
   pren: [], assetti: [], agenda: [], storico: [], cestino: null, online: [], stat: { per: 'mese', da: '', a: '', dati: null, elenco: false },
   zoom: false, mese: null, giornoAgenda: null, filtroStorico: '',
   blocco: null, cercaNote: '',
-  ordini: null, titolare: false, soloDaOrdinare: false,   // ordini: null = caricamento, 'manca' = tabella non creata   // blocco note: null = caricamento, 'manca' = tabella non ancora creata
+  ordini: null, titolare: false, soloDaOrdinare: false, fatti: null, cercaRegistro: '',   // ordini: null = caricamento, 'manca' = tabella non creata   // blocco note: null = caricamento, 'manca' = tabella non ancora creata
   sheet: null           // contenuto del foglio aperto
 };
 const isAdmin = () => S.profilo && S.profilo.ruolo === 'admin' && S.profilo.stato === 'attivo';
@@ -556,6 +557,7 @@ function rotta() {
   if (h[0] === 'cestino') return { v: 'cestino' };
   if (h[0] === 'note') return { v: 'note' };
   if (h[0] === 'ordini') return { v: 'ordini' };
+  if (h[0] === 'registro') return { v: 'registro' };
   return { v: 'home' };
 }
 const vai = (h) => { if (location.hash === h) render(); else location.hash = h; };
@@ -624,6 +626,7 @@ function render(daRealtime) {
   else if (r.v === 'statistiche' && isAdmin()) { app.innerHTML = vistaStatistiche(); if (!daRealtime && S.stat.dati === null) caricaStatistiche(); }
   else if (r.v === 'storico' && isAdmin()) { app.innerHTML = vistaStorico(); if (!daRealtime) caricaStorico(); }
   else if (r.v === 'cestino') { app.innerHTML = vistaCestino(); caricaCestino(); }
+  else if (r.v === 'registro' && isAdmin()) { app.innerHTML = vistaRegistro(); if (!daRealtime && (S.ordini === null || typeof S.ordini === 'string')) caricaOrdini(); }
   else if (r.v === 'ordini' && isAdmin()) { app.innerHTML = vistaOrdini(); if (!daRealtime && (S.ordini === null || typeof S.ordini === 'string')) caricaOrdini(); }
   else if (r.v === 'note') { app.innerHTML = vistaNote(); if (!daRealtime && (S.blocco === null || typeof S.blocco === 'string')) caricaNote(); }
   else app.innerHTML = vistaHome();
@@ -882,13 +885,26 @@ function renderSheet() {
       <div class="err" id="f-err"></div>
       <div class="azioni"><button class="btn sec" data-a="annullaform">Annulla</button><button class="btn" data-a="salvapren">Salva</button></div>`;
   } else if (s.tipo === 'formordine') {
-    const o = s.o;
+    const o = s.o, storia = fattiDi(o.id);
     h += `<h3>Modifica articolo</h3><div class="sub">Lista di ${esc(o.lista_di === S.utente.id ? 'te' : nomeUtente(o.lista_di))}</div>
       <label>Articolo</label><input id="o-art" value="${esc(o.articolo)}" autocomplete="off">
+      <label>Fornitore abituale</label><input id="o-forn" value="${esc(o.fornitore || '')}" list="fornitori" autocomplete="off" placeholder="es. Panificio Rossi">${listaFornitori()}
       <div class="m" style="margin-top:8px">Aggiunto da <b>${esc(nomeUtente(o.creato_da))}</b> il ${quando(o.creato_il)}</div>
       <div class="err" id="o-err"></div>
-      <div class="azioni"><button class="btn sec" data-a="chiudi">Annulla</button><button class="btn" data-a="salvaordine">Salva</button></div>
-      <div class="azioni"><button class="btn rosso" data-a="delordine">Togli dalla lista</button></div>`;
+      <div class="azioni"><button class="btn sec" data-a="chiudi">Annulla</button><button class="btn" data-a="salvaordine">Salva</button></div>`;
+    if (Array.isArray(S.fatti)) {
+      h += `<h4 style="margin:16px 0 4px">Ordinato (${storia.length} volt${storia.length === 1 ? 'a' : 'e'})</h4>`;
+      if (!storia.length) h += '<div class="vuoto">Ancora mai registrato.</div>';
+      storia.forEach((f) => { h += `<div class="reg-riga"><div><b>${esc(f.quantita || '—')}</b>${f.fornitore ? ' · ' + esc(f.fornitore) : ''}<br><small>${quandoFatto(f)} · ${esc(chiFatto(f))}</small></div><button class="btn small sec" data-a="delfatto" data-id="${f.id}" aria-label="Togli">✕</button></div>`; });
+    }
+    h += `<div class="azioni"><button class="btn rosso" data-a="delordine">Togli dalla lista</button></div>`;
+  } else if (s.tipo === 'quantita') {
+    const o = s.o, ult = fattiDi(o.id)[0];
+    h += `<h3>✔ ${esc(o.articolo)}</h3><div class="sub">Quanto hai ordinato e da chi? (si salva nel registro)</div>
+      <label>Quantità</label><input id="q-qta" value="" autocomplete="off" placeholder="${ult && ult.quantita ? 'ultima volta: ' + esc(ult.quantita) : 'es. 10 kg, 3 cartoni, 20 pezzi'}">
+      <label>Fornitore</label><input id="q-forn" value="${esc(o.fornitore || (ult && ult.fornitore) || '')}" list="fornitori" autocomplete="off" placeholder="es. Panificio Rossi">${listaFornitori()}
+      <div class="err" id="q-err"></div>
+      <div class="azioni"><button class="btn sec" data-a="chiudi">Annulla</button><button class="btn verde" data-a="salvaquantita">✔ Ordinato</button></div>`;
   } else if (s.tipo === 'formblocco') {
     const n = s.n;
     h += `<div class="testasheet"><img class="logonote" src="icon-192.png" alt=""><h3>${n.id ? 'Modifica nota' : 'Nuova nota'}</h3></div>
@@ -1149,28 +1165,48 @@ async function caricaOrdini() {
   try {
     const [righe, tit] = await Promise.all([DB.leggi('ordini'), DB.titolare().catch(() => false)]);
     S.ordini = righe; S.titolare = tit;
+    try { S.fatti = await DB.leggi('ordini_fatti'); } catch (e) { S.fatti = 'manca'; }
   } catch (e) { S.ordiniErr = (e && (e.message || e.code)) || String(e); S.ordini = /does not exist|schema cache|PGRST205|42P01/i.test(S.ordiniErr + ' ' + (e && e.code)) ? 'manca' : 'errore'; }
-  if (rotta().v === 'ordini') { const y = window.scrollY; $('#app').innerHTML = vistaOrdini(); window.scrollTo(0, y); }
+  const v = rotta().v;
+  if (v === 'ordini' || v === 'registro') { const y = window.scrollY; $('#app').innerHTML = v === 'ordini' ? vistaOrdini() : vistaRegistro(); window.scrollTo(0, y); }
+  if (sheetAperto && S.sheet && S.sheet.tipo === 'formordine' && !document.activeElement.closest('#sheet')) renderSheet();
 }
 let ordiniTimer = null;
-function ricaricaOrdini() { clearTimeout(ordiniTimer); ordiniTimer = setTimeout(() => { if (S.ordini !== null || rotta().v === 'ordini') caricaOrdini(); }, 250); }
-const PESO_STATO = { da_ordinare: 0, niente: 1, ordinato: 2 };
+function ricaricaOrdini() { clearTimeout(ordiniTimer); ordiniTimer = setTimeout(() => { if (S.ordini !== null || ['ordini', 'registro'].includes(rotta().v)) caricaOrdini(); }, 250); }
+const confrontaIt = (a, b) => a.localeCompare(b, 'it', { sensitivity: 'base' });
+const fattiDi = (id) => (Array.isArray(S.fatti) ? S.fatti : []).filter((f) => f.ordine_id === id)
+  .sort((a, b) => (b.ordinato_il || b.creato_il || '').localeCompare(a.ordinato_il || a.creato_il || ''));
+const quandoFatto = (f) => quando(f.ordinato_il || f.creato_il);
+const chiFatto = (f) => nomeUtente(f.ordinato_da || f.creato_da);
+function fornitoriNoti() {
+  const set = new Set();
+  (Array.isArray(S.ordini) ? S.ordini : []).forEach((o) => o.fornitore && set.add(o.fornitore.trim()));
+  (Array.isArray(S.fatti) ? S.fatti : []).forEach((f) => f.fornitore && set.add(f.fornitore.trim()));
+  return [...set].sort(confrontaIt);
+}
+const listaFornitori = () => `<datalist id="fornitori">${fornitoriNoti().map((f) => `<option value="${esc(f)}">`).join('')}</datalist>`;
 function listaOrdini(chi, mia) {
   const tutte = (Array.isArray(S.ordini) ? S.ordini : []).filter((o) => o.lista_di === chi);
-  const voci = tutte.filter((o) => !S.soloDaOrdinare || o.stato === 'da_ordinare')
-    .sort((a, b) => PESO_STATO[a.stato] - PESO_STATO[b.stato] || a.articolo.localeCompare(b.articolo, 'it'));
+  const voci = tutte.filter((o) => !S.soloDaOrdinare || o.stato === 'da_ordinare').sort((a, b) => confrontaIt(a.articolo, b.articolo));
   const nDa = tutte.filter((o) => o.stato === 'da_ordinare').length;
   let h = `<section class="lista-ordini"><div class="testa-ordini"><h2>${mia ? 'I miei ordini' : '🛒 ' + esc(nomeUtente(chi))}</h2>
     <span class="conta ${nDa ? 'rosso' : ''}">${nDa ? `✖ ${nDa} da ordinare` : 'niente da ordinare'}</span></div>
     <div class="aggiungi"><input id="add-${chi}" placeholder="Aggiungi articolo (es. Pane per canederli)" autocomplete="off" data-lista="${chi}">
     <button class="btn" data-a="addordine" data-lista="${chi}" aria-label="Aggiungi">+</button></div>`;
   if (!voci.length) h += `<div class="vuoto">${tutte.length ? 'Niente da ordinare 👍' : 'Lista vuota: scrivi sopra le cose che ordini di solito.'}</div>`;
+  let lettera = '';
   voci.forEach((o) => {
-    const chiStato = o.stato !== 'niente' && o.stato_il ? `${o.stato === 'ordinato' ? 'ordinato' : 'segnato'} da ${esc(nomeUtente(o.stato_da))} il ${quando(o.stato_il)}` : '';
+    const l = (o.articolo.trim()[0] || '').toLocaleUpperCase('it');
+    if (l !== lettera && voci.length > 8) { lettera = l; h += `<div class="lettera">${esc(l)}</div>`; }
+    const ult = fattiDi(o.id)[0];
+    const info = [o.fornitore ? `🚚 ${esc(o.fornitore)}` : '',
+      ult ? `ultimo: ${ult.quantita ? '<b>' + esc(ult.quantita) + '</b> ' : ''}il ${quandoFatto(ult)}${ult.fornitore && ult.fornitore !== o.fornitore ? ' da ' + esc(ult.fornitore) : ''}`
+        : (o.stato !== 'niente' && o.stato_il ? `${o.stato === 'ordinato' ? 'ordinato' : 'segnato'} da ${esc(nomeUtente(o.stato_da))} il ${quando(o.stato_il)}` : '')].filter(Boolean).join(' · ');
     h += `<div class="voce ${o.stato}">
       <button class="qx ${o.stato === 'da_ordinare' ? 'on' : ''}" data-a="statoordine" data-id="${o.id}" data-s="da_ordinare" aria-label="Da ordinare">✖</button>
       <button class="qv ${o.stato === 'ordinato' ? 'on' : ''}" data-a="statoordine" data-id="${o.id}" data-s="ordinato" aria-label="Ordinato">✔</button>
-      <div class="art" data-a="modordine" data-id="${o.id}"><div>${esc(o.articolo)}</div>${chiStato ? `<small>${chiStato}</small>` : ''}</div></div>`;
+      <div class="art" data-a="modordine" data-id="${o.id}"><div>${esc(o.articolo)}</div>${info ? `<small>${info}</small>` : ''}</div>
+      <button class="matita" data-a="modordine" data-id="${o.id}" aria-label="Modifica">✏️</button></div>`;
   });
   if (nDa) h += `<button class="btn small sec" data-a="condordini" data-lista="${chi}" style="margin-top:8px">📤 Condividi la lista da ordinare</button>`;
   return h + '</section>';
@@ -1181,13 +1217,41 @@ function vistaOrdini() {
   if (S.ordini === null) return h + '<div class="vuoto">Caricamento…</div></main>';
   if (S.ordini === 'manca') return h + '<div class="avviso giallo">Gli ordini non sono ancora attivi nel database: esegui una volta il file <b>sql/05_ordini.sql</b> in Supabase (SQL Editor → Run).</div></main>';
   if (S.ordini === 'errore') return h + `<div class="avviso">Gli ordini non si aprono. Errore del database:<br><b>${esc(S.ordiniErr)}</b></div></main>`;
-  h += `<label class="spunta" style="margin:0 0 10px"><input type="checkbox" data-a="filtroordini" ${S.soloDaOrdinare ? 'checked' : ''}> Mostra solo quello da ordinare</label>`;
+  if (S.fatti === 'manca') h += '<div class="avviso giallo">Per salvare quantità, fornitori e il registro degli ordini esegui una volta <b>sql/07_quantita_ordini.sql</b> in Supabase.</div>';
+  h += `<div class="riga-ordini"><label class="spunta" style="margin:0"><input type="checkbox" data-a="filtroordini" ${S.soloDaOrdinare ? 'checked' : ''}> Solo da ordinare</label>
+    <button class="btn small sec" data-a="vai" data-h="#/registro">📒 Registro ordini</button></div>`;
   h += listaOrdini(S.utente.id, true);
   if (S.titolare) {
     Object.values(S.profili).filter((p) => p.id !== S.utente.id && p.ruolo === 'admin' && p.stato === 'attivo')
-      .sort((a, b) => a.nome.localeCompare(b.nome)).forEach((p) => { h += listaOrdini(p.id, false); });
+      .sort((a, b) => confrontaIt(a.nome, b.nome)).forEach((p) => { h += listaOrdini(p.id, false); });
   }
   return h + '</main>';
+}
+function vistaRegistro() {
+  let h = `<div class="top"><button class="ico" data-a="indietro" aria-label="Indietro">←</button>
+    <img class="logonote" src="icon-192.png" alt="Baita Santa Lucia"><h1>Registro ordini<small>cosa, quanto, da chi e quando</small></h1></div>${PROVA ? BANNER_PROVA : ''}<main>`;
+  if (S.ordini === null) return h + '<div class="vuoto">Caricamento…</div></main>';
+  if (!Array.isArray(S.fatti)) return h + '<div class="avviso giallo">Il registro non è ancora attivo: esegui una volta <b>sql/07_quantita_ordini.sql</b> in Supabase.</div></main>';
+  h += `<input id="cerca-registro" type="search" placeholder="🔍 Cerca articolo o fornitore" value="${esc(S.cercaRegistro || '')}" autocomplete="off" style="margin-bottom:10px">`;
+  h += `<div id="elenco-registro">${elencoRegistro()}</div>`;
+  return h + '</main>';
+}
+function elencoRegistro() {
+  const art = {}; (Array.isArray(S.ordini) ? S.ordini : []).forEach((o) => { art[o.id] = o; });
+  const q = (S.cercaRegistro || '').trim().toLowerCase();
+  const righe = (S.fatti || []).filter((f) => art[f.ordine_id])
+    .filter((f) => !q || (art[f.ordine_id].articolo + ' ' + (f.fornitore || '')).toLowerCase().includes(q))
+    .sort((a, b) => (b.ordinato_il || b.creato_il || '').localeCompare(a.ordinato_il || a.creato_il || ''));
+  if (!righe.length) return `<div class="vuoto">${q ? 'Niente trovato.' : 'Ancora nessun ordine registrato: quando metti la ✔ verde scrivi quanto hai ordinato.'}</div>`;
+  let mese = '', h = '';
+  righe.forEach((f) => {
+    const d = new Date(f.ordinato_il || f.creato_il), m = `${MESI[d.getMonth()]} ${d.getFullYear()}`;
+    if (m !== mese) { mese = m; h += `<div class="lettera" style="text-transform:capitalize">${m}</div>`; }
+    const o = art[f.ordine_id];
+    h += `<div class="card reg"><div class="t">${esc(o.articolo)}${f.quantita ? ` · <span class="qta">${esc(f.quantita)}</span>` : ''}</div>
+      <div class="m">${f.fornitore ? '🚚 ' + esc(f.fornitore) + ' · ' : ''}${quandoFatto(f)} · ordinato da <b>${esc(chiFatto(f))}</b>${S.titolare && o.lista_di !== S.utente.id ? ` · lista di ${esc(nomeUtente(o.lista_di))}` : ''}</div></div>`;
+  });
+  return h;
 }
 
 /* ---------- BLOCCO NOTE (condiviso da tutto lo staff) ---------- */
@@ -1358,7 +1422,7 @@ const AZ = {
   },
   async esci() {
     if (Notif) { try { const pend = await Notif.getPending(); if (pend.notifications.length) await Notif.cancel({ notifications: pend.notifications.map((n) => ({ id: n.id })) }); } catch (e) { console.warn(e); } }
-    await DB.esci(); S.online = []; S.utente = null; S.profilo = null; S.ordini = null; S.titolare = false; S.blocco = null; history.replaceState(null, '', '#/'); renderLogin(); },
+    await DB.esci(); S.online = []; S.utente = null; S.profilo = null; S.ordini = null; S.fatti = null; S.titolare = false; S.blocco = null; history.replaceState(null, '', '#/'); renderLogin(); },
   async riprova() { await avvioUtente(); },
 
   tavolo(el) { const r = rotta(); S.sheet = { tipo: 'tavolo', data: r.data, serv: r.serv, id: el.dataset.id }; apriSheet(); },
@@ -1539,14 +1603,30 @@ const AZ = {
   async statoordine(el) {
     const o = (S.ordini || []).find((x) => x.id === el.dataset.id); if (!o) return;
     const nuovo = o.stato === el.dataset.s ? 'niente' : el.dataset.s;   // ripremere toglie il segno
+    if (nuovo === 'ordinato' && Array.isArray(S.fatti)) { S.sheet = { tipo: 'quantita', o: Object.assign({}, o) }; apriSheet(); setTimeout(() => { const q = $('#q-qta'); if (q) q.focus(); }, 60); return; }
     o.stato = nuovo; const y = window.scrollY; $('#app').innerHTML = vistaOrdini(); window.scrollTo(0, y);
     try { await DB.aggiorna('ordini', o.id, { stato: nuovo }); await caricaOrdini(); } catch (e) { toast(traduciErrore(e)); await caricaOrdini(); }
+  },
+  async salvaquantita(el) {
+    const o = S.sheet.o, qta = val('q-qta') || null, forn = val('q-forn') || null;
+    el.disabled = true;
+    try {
+      await DB.inserisci('ordini_fatti', { ordine_id: o.id, quantita: qta, fornitore: forn });
+      const patch = { stato: 'ordinato' }; if (forn && !o.fornitore) patch.fornitore = forn;
+      await DB.aggiorna('ordini', o.id, patch);
+      chiudiSheet(); toast(`Registrato: ${o.articolo}${qta ? ' · ' + qta : ''}`); await caricaOrdini();
+    } catch (e) { el.disabled = false; $('#q-err').textContent = traduciErrore(e); }
+  },
+  async delfatto(el) {
+    if (!(await chiedi('Togliere questa riga dal registro?', 'Togli', true))) return;
+    try { await DB.elimina('ordini_fatti', el.dataset.id); await caricaOrdini(); renderSheet(); } catch (e) { toast(traduciErrore(e)); renderSheet(); }
   },
   modordine(el) { const o = (S.ordini || []).find((x) => x.id === el.dataset.id); if (!o) return; S.sheet = { tipo: 'formordine', o: Object.assign({}, o) }; apriSheet(); },
   async salvaordine(el) {
     const art = val('o-art'); if (!art) { $('#o-err').textContent = 'Scrivi il nome dell\'articolo.'; return; }
     el.disabled = true;
-    try { await DB.aggiorna('ordini', S.sheet.o.id, { articolo: art }); chiudiSheet(); await caricaOrdini(); } catch (e) { el.disabled = false; $('#o-err').textContent = traduciErrore(e); }
+    const patch = { articolo: art }; if (Array.isArray(S.fatti)) patch.fornitore = val('o-forn') || null;
+    try { await DB.aggiorna('ordini', S.sheet.o.id, patch); chiudiSheet(); toast('Articolo modificato'); await caricaOrdini(); } catch (e) { el.disabled = false; $('#o-err').textContent = traduciErrore(e); }
   },
   async delordine() {
     const o = S.sheet.o;
@@ -1666,6 +1746,7 @@ document.addEventListener('change', (ev) => {
   }
 });
 document.addEventListener('input', (ev) => {
+  if (ev.target.id === 'cerca-registro') { S.cercaRegistro = ev.target.value; const e = $('#elenco-registro'); if (e) e.innerHTML = elencoRegistro(); }
   if (ev.target.id === 'cerca-note') { S.cercaNote = ev.target.value; const e = $('#elenco-note'); if (e) e.innerHTML = elencoNote(); }
 });
 document.addEventListener('keydown', (ev) => {
