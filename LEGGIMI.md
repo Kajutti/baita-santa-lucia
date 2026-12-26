@@ -82,3 +82,7 @@ Funziona come un'app, con gli stessi dati in tempo reale.
   sono stimati: si cambiano lì.
 - Il collegamento con Google Calendar ora è con il pulsante su ogni nota dell'agenda. Una sincronizzazione
   automatica in entrambe le direzioni richiede l'autorizzazione Google del ristorante: si può aggiungere dopo.
+
+## Blocco note
+Dalla home, **📝 Blocco note**: note condivise con tutto lo staff (titolo, testo, colore, 📌 in evidenza), con ricerca, chi le ha scritte o modificate, storico e recupero dal Cestino.
+Per attivarlo esegui una volta `sql/04_blocco_note.sql` in Supabase (SQL Editor → New query → Run).

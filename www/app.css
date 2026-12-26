@@ -206,3 +206,24 @@ h3.sez{font-size:15px;margin:16px 0 4px}
 .pill.attivo{background:#3d7a35;color:#fff}
 .sepmenu{margin:10px 2px 6px;font-weight:700;color:#3d7a35}
 .elencoopz .riga2 .btn{margin-bottom:8px}
+
+/* blocco note */
+.logonote{width:38px;height:38px;border-radius:50%;background:#fff;object-fit:cover;flex:none;box-shadow:0 0 0 2px rgba(255,255,255,.6)}
+.top .logonote{margin-right:2px}
+.testasheet{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+.testasheet .logonote{width:44px;height:44px;box-shadow:0 0 0 1px var(--linea)}
+.testasheet h3{margin:0}
+.cercanote{margin-bottom:10px}
+.note{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:10px;align-items:start}
+.nota{position:relative;border:1px solid var(--linea);border-radius:14px;padding:12px 14px;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.nota:active{filter:brightness(.96)}
+.nota .pin{position:absolute;right:10px;top:8px}
+.nota .nt{font-weight:700;font-size:16px;padding-right:22px;margin-bottom:4px}
+.nota .nx{white-space:pre-wrap;font-size:15px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:8;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.nota .nm{margin-top:8px;font-size:12px;color:var(--grigio)}
+.testonota{min-height:220px;line-height:1.45}
+.colori{display:flex;gap:10px;flex-wrap:wrap}
+.colori .col{width:40px;height:40px;border-radius:50%;border:1px solid #bbb}
+.colori .col.on{outline:3px solid var(--verde);outline-offset:2px}
+.spunta{display:flex;align-items:center;gap:8px;color:var(--testo);font-size:15px;margin-top:14px}
+.spunta input{width:22px;height:22px}

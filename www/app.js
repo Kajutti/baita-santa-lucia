@@ -256,6 +256,8 @@ function creaSupabase() {
       let ch = sb.channel('baita-db');
       for (const t of ['prenotazioni', 'assetti', 'agenda', 'profili']) ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => cb(t));
       ch.subscribe();
+      // canale a parte per il blocco note: se la tabella non c'è ancora non disturba gli altri
+      sb.channel('baita-note').on('postgres_changes', { event: '*', schema: 'public', table: 'blocco_note' }, () => cb('blocco_note')).subscribe();
     }
   };
 }
@@ -263,7 +265,7 @@ function creaSupabase() {
 function creaProva() {
   const K = 'baita_prova_v1';
   const carica = () => { try { return JSON.parse(localStorage.getItem(K)) || {}; } catch (e) { return {}; } };
-  let D = Object.assign({ utenti: [], profili: [], prenotazioni: [], assetti: [], agenda: [], storico: [], sess: null }, carica());
+  let D = Object.assign({ utenti: [], profili: [], prenotazioni: [], assetti: [], agenda: [], storico: [], blocco_note: [], sess: null }, carica());
   const canale = 'BroadcastChannel' in window ? new BroadcastChannel('baita') : null;
   let ascoltatore = null;
   const salva = (tab) => {
@@ -351,6 +353,7 @@ const S = {
   utente: null, profilo: null, profili: {},
   pren: [], assetti: [], agenda: [], storico: [], cestino: null, online: [], stat: { per: 'mese', da: '', a: '', dati: null, elenco: false },
   zoom: false, mese: null, giornoAgenda: null, filtroStorico: '',
+  blocco: null, cercaNote: '',   // blocco note: null = caricamento, 'manca' = tabella non ancora creata
   sheet: null           // contenuto del foglio aperto
 };
 const isAdmin = () => S.profilo && S.profilo.ruolo === 'admin' && S.profilo.stato === 'attivo';
@@ -546,6 +549,7 @@ function rotta() {
   if (h[0] === 'statistiche') return { v: 'statistiche' };
   if (h[0] === 'storico') return { v: 'storico' };
   if (h[0] === 'cestino') return { v: 'cestino' };
+  if (h[0] === 'note') return { v: 'note' };
   return { v: 'home' };
 }
 const vai = (h) => { if (location.hash === h) render(); else location.hash = h; };
@@ -614,6 +618,7 @@ function render(daRealtime) {
   else if (r.v === 'statistiche' && isAdmin()) { app.innerHTML = vistaStatistiche(); if (!daRealtime && S.stat.dati === null) caricaStatistiche(); }
   else if (r.v === 'storico' && isAdmin()) { app.innerHTML = vistaStorico(); if (!daRealtime) caricaStorico(); }
   else if (r.v === 'cestino') { app.innerHTML = vistaCestino(); caricaCestino(); }
+  else if (r.v === 'note') { app.innerHTML = vistaNote(); if (!daRealtime && S.blocco === null) caricaNote(); }
   else app.innerHTML = vistaHome();
   if (daRealtime) { window.scrollTo(0, y); const m2 = document.querySelector('.mapwrap'); if (m2) m2.scrollLeft = mx; } else window.scrollTo(0, 0);
   if (daRealtime && sheetAperto && S.sheet && S.sheet.tipo === 'tavolo') renderSheet();
@@ -625,7 +630,7 @@ function vistaHome() {
   let h = `<div class="top home"><h1 class="logo">Baita Santa Lucia</h1>
     <div class="chi"><span class="io">👤 ${esc(S.profilo.nome)}</span><span id="online" class="online">${testoOnline()}</span></div></div>${PROVA ? BANNER_PROVA : ''}`;
   h += '<main><div class="menu">';
-  h += '<button data-a="vai" data-h="#/agenda">📅 Agenda</button>';
+  h += '<button data-a="vai" data-h="#/agenda">📅 Agenda</button><button data-a="vai" data-h="#/note">📝 Blocco note</button>';
   if (isAdmin()) h += '<button data-a="vai" data-h="#/utenti">👥 Utenti</button><button data-a="vai" data-h="#/storico">🕘 Storico</button><button data-a="vai" data-h="#/statistiche">📊 Statistiche</button>';
   h += '<button data-a="vai" data-h="#/cestino">🗑 Cestino</button>';
   h += '<button data-a="esci">⎋ Esci</button></div>';
@@ -740,6 +745,10 @@ function tastoRipristina(s) {
 }
 function datiCompleti(r, tabella) {
   r = r || {};
+  if (tabella === 'blocco_note') {
+    return `<div class="t">📝 ${esc(r.titolo || 'Nota senza titolo')}</div>${r.testo ? `<div class="m" style="white-space:pre-wrap">${esc(r.testo.length > 300 ? r.testo.slice(0, 300) + '…' : r.testo)}</div>` : ''}
+      ${r.creato_il ? `<div class="m">Scritta da <b>${esc(nomeUtente(r.creato_da))}</b> il ${quando(r.creato_il)}</div>` : ''}`;
+  }
   const tel = r.telefono ? String(r.telefono).replace(/[^\d+]/g, '') : '';
   const cosa = tabella === 'agenda' ? 'Nota in agenda' : 'Prenotazione';
   const righe = [];
@@ -814,6 +823,17 @@ function renderSheet() {
       <label>Note</label><textarea id="f-note" placeholder="allergie, compleanno, cane…">${esc(p.note || '')}</textarea>
       <div class="err" id="f-err"></div>
       <div class="azioni"><button class="btn sec" data-a="annullaform">Annulla</button><button class="btn" data-a="salvapren">Salva</button></div>`;
+  } else if (s.tipo === 'formblocco') {
+    const n = s.n;
+    h += `<div class="testasheet"><img class="logonote" src="icon-192.png" alt=""><h3>${n.id ? 'Modifica nota' : 'Nuova nota'}</h3></div>
+      <label>Titolo</label><input id="b-titolo" value="${esc(n.titolo || '')}" autocomplete="off" placeholder="es. Ordine verdura">
+      <label>Testo</label><textarea id="b-testo" class="testonota" placeholder="Scrivi qui…">${esc(n.testo || '')}</textarea>
+      <label>Colore</label><div class="colori">${Object.keys(COLORI_NOTA).map((c) => `<button class="col ${(n.colore || 'bianco') === c ? 'on' : ''}" data-a="colblocco" data-c="${c}" style="background:${COLORI_NOTA[c]}" aria-label="${c}"></button>`).join('')}</div>
+      <label class="spunta"><input id="b-fissa" type="checkbox" ${n.fissata ? 'checked' : ''}> 📌 In evidenza (resta in cima)</label>
+      ${n.id ? `<div class="m" style="margin-top:8px">Scritta da <b>${esc(nomeUtente(n.creato_da))}</b> il ${quando(n.creato_il)}${n.modificato_da ? ` · modificata da <b>${esc(nomeUtente(n.modificato_da))}</b> il ${quando(n.modificato_il)}` : ''}</div>` : ''}
+      <div class="err" id="b-err"></div>
+      <div class="azioni"><button class="btn sec" data-a="chiudi">Annulla</button><button class="btn" data-a="salvablocco">Salva</button></div>
+      ${n.id ? `<div class="azioni"><button class="btn sec" data-a="condblocco">Condividi</button><button class="btn rosso" data-a="delblocco">Elimina</button></div>` : ''}`;
   } else if (s.tipo === 'formnota') {
     const n = s.n;
     h += `<h3>${n.id ? 'Modifica nota' : 'Nuova nota in agenda'}</h3>
@@ -934,6 +954,16 @@ function descriviStorico(s) {
     const cambi = ['stato', 'ruolo', 'nome'].filter((k) => s.prima && s.dopo && s.prima[k] !== s.dopo[k]).map((k) => `${k}: ${esc(s.prima[k])} → ${esc(s.dopo[k])}`);
     return `modificato utente <b>${esc(r.nome)}</b> · ${cambi.join(' · ')}`;
   }
+  if (s.tabella === 'blocco_note') {
+    let t = `<div class="azione ${esc(s.azione)}">${esc(s.azione)} nota del blocco</div>` + datiCompleti(r, s.tabella);
+    if (s.azione === 'cancellata') t += tastoRipristina(s);
+    if (s.azione === 'modificata' && s.prima && s.dopo) {
+      const diff = ['titolo', 'testo', 'fissata', 'colore'].filter((k) => String(s.prima[k] ?? '') !== String(s.dopo[k] ?? ''))
+        .map((k) => k === 'fissata' ? (s.dopo.fissata ? 'messa in evidenza' : 'tolta dall\'evidenza') : k === 'testo' ? 'testo cambiato' : `${k}: ${esc(s.prima[k] ?? '—')} → ${esc(s.dopo[k] ?? '—')}`);
+      if (diff.length) t += `<div class="cambi"><b>Cambiato:</b><br>${diff.join('<br>')}</div>`;
+    }
+    return t;
+  }
   if (s.tabella === 'password') return `cambiata la password di <b>${esc(r.nome)}</b>`;
   return esc(s.azione + ' ' + s.tabella);
 }
@@ -1031,6 +1061,41 @@ function vistaCestino() {
   });
   return h + '</main>';
 }
+
+/* ---------- BLOCCO NOTE (condiviso da tutto lo staff) ---------- */
+const COLORI_NOTA = { bianco: '#ffffff', verde: '#e3f1e0', azzurro: '#e2eef8', lilla: '#ece6f6', pesca: '#fbe7d8', crema: '#f7f0d2' };
+async function caricaNote() {
+  try { S.blocco = await DB.leggi('blocco_note'); }
+  catch (e) { S.blocco = /blocco_note|does not exist|schema cache/i.test((e && e.message) || '') ? 'manca' : []; if (S.blocco !== 'manca') toast(traduciErrore(e)); }
+  if (rotta().v === 'note') { $('#app').innerHTML = vistaNote(); }
+}
+let noteTimer = null;
+function ricaricaNote() { clearTimeout(noteTimer); noteTimer = setTimeout(async () => { if (S.blocco === null && rotta().v !== 'note') return; await caricaNote(); if (sheetAperto && S.sheet && S.sheet.tipo === 'formblocco') { /* non disturbare chi sta scrivendo */ } }, 250); }
+function noteOrdinate() {
+  const q = S.cercaNote.trim().toLowerCase();
+  return (Array.isArray(S.blocco) ? S.blocco : [])
+    .filter((n) => !q || ((n.titolo || '') + ' ' + (n.testo || '')).toLowerCase().includes(q))
+    .sort((a, b) => (b.fissata - a.fissata) || (b.modificato_il || b.creato_il || '').localeCompare(a.modificato_il || a.creato_il || ''));
+}
+function elencoNote() {
+  if (S.blocco === null) return '<div class="vuoto">Caricamento…</div>';
+  if (S.blocco === 'manca') return '<div class="avviso giallo">Il blocco note non è ancora attivo nel database: un admin deve eseguire una volta il file <b>sql/04_blocco_note.sql</b> in Supabase (SQL Editor → Run).</div>';
+  const lista = noteOrdinate();
+  if (!lista.length) return `<div class="vuoto">${S.cercaNote ? 'Nessuna nota trovata.' : 'Nessuna nota. Premi “+ Nuova nota” per scriverne una.'}</div>`;
+  return lista.map((n) => `<div class="nota" style="background:${COLORI_NOTA[n.colore] || '#fff'}" data-a="modblocco" data-id="${n.id}">
+      ${n.fissata ? '<span class="pin">📌</span>' : ''}${n.titolo ? `<div class="nt">${esc(n.titolo)}</div>` : ''}
+      ${n.testo ? `<div class="nx">${esc(n.testo)}</div>` : ''}
+      <div class="nm">✍️ ${esc(nomeUtente(n.creato_da))} · ${quando(n.creato_il)}${n.modificato_da ? ` · modificata da ${esc(nomeUtente(n.modificato_da))} il ${quando(n.modificato_il)}` : ''}</div></div>`).join('');
+}
+function vistaNote() {
+  let h = `<div class="top"><button class="ico" data-a="indietro" aria-label="Indietro">←</button>
+    <img class="logonote" src="icon-192.png" alt="Baita Santa Lucia"><h1>Blocco note<small>condiviso con tutto lo staff</small></h1></div>${PROVA ? BANNER_PROVA : ''}<main>`;
+  h += `<div class="cercanote"><input id="cerca-note" type="search" placeholder="🔍 Cerca nelle note" value="${esc(S.cercaNote)}" autocomplete="off"></div>`;
+  if (S.blocco !== 'manca') h += '<button class="btn full" data-a="nuovablocco" style="margin:0 0 12px">+ Nuova nota</button>';
+  h += `<div id="elenco-note" class="note">${elencoNote()}</div>`;
+  return h + '</main>';
+}
+function testoNota(n) { return [n.titolo, n.testo].filter(Boolean).join('\n\n'); }
 
 /* ---------- ACCESSO ---------- */
 let modoLogin = 'accedi';
@@ -1325,6 +1390,33 @@ const AZ = {
     try { await DB.elimina('agenda', n.id); await caricaDati(); toast('Nota eliminata'); render(true); } catch (e) { toast(traduciErrore(e)); }
   },
 
+  // blocco note
+  nuovablocco() { S.sheet = { tipo: 'formblocco', n: { colore: 'bianco', fissata: false } }; apriSheet(); setTimeout(() => { const t = $('#b-testo'); if (t) t.focus(); }, 60); },
+  modblocco(el) { const n = (Array.isArray(S.blocco) ? S.blocco : []).find((x) => x.id === el.dataset.id); if (!n) return; S.sheet = { tipo: 'formblocco', n: Object.assign({}, n) }; apriSheet(); },
+  colblocco(el) { S.sheet.n.colore = el.dataset.c; document.querySelectorAll('.colori .col').forEach((b) => b.classList.toggle('on', b === el)); },
+  async salvablocco(el) {
+    const n = S.sheet.n;
+    const row = { titolo: val('b-titolo') || null, testo: ($('#b-testo').value || '').replace(/\s+$/, '') || null, colore: n.colore || 'bianco', fissata: $('#b-fissa').checked };
+    if (!row.titolo && !row.testo) { $('#b-err').textContent = 'Scrivi almeno un titolo o del testo.'; return; }
+    el.disabled = true;
+    try {
+      if (n.id) await DB.aggiorna('blocco_note', n.id, row); else await DB.inserisci('blocco_note', row);
+      toast('Nota salvata'); chiudiSheet(); await caricaNote();
+    } catch (e) { el.disabled = false; $('#b-err').textContent = traduciErrore(e); }
+  },
+  async delblocco() {
+    const n = S.sheet.n;
+    if (!(await chiedi(`Eliminare la nota${n.titolo ? ' “' + n.titolo + '”' : ''}? Si può recuperare dal Cestino.`, 'Elimina', true))) return;
+    try { await DB.elimina('blocco_note', n.id); chiudiSheet(); toast('Nota eliminata'); await caricaNote(); } catch (e) { toast(traduciErrore(e)); }
+  },
+  async condblocco() {
+    const n = S.sheet.n, testo = testoNota({ titolo: val('b-titolo'), testo: $('#b-testo').value });
+    try {
+      if (navigator.share) await navigator.share({ title: n.titolo || 'Nota Baita Santa Lucia', text: testo });
+      else { await navigator.clipboard.writeText(testo); toast('Testo copiato'); }
+    } catch (e) { /* condivisione annullata */ }
+  },
+
   // statistiche
   statelenco() { S.stat.elenco = !S.stat.elenco; $('#app').innerHTML = vistaStatistiche(); },
 
@@ -1341,7 +1433,7 @@ const AZ = {
         const salvati = S.assetti; S.assetti = ass;
         try { avviso = await assicuraTavolo(r, altre); } finally { S.assetti = salvati; }
       }
-      await DB.ripristina(s.id); await caricaDati(); S.cestino = null; render();
+      await DB.ripristina(s.id); await caricaDati(); S.cestino = null; if (s.tabella === 'blocco_note') S.blocco = null; render();
       if (rotta().v === 'storico') caricaStorico();
       if (avviso) await chiedi(`Ripristinata: ${r.nome}. ${avviso}`, 'OK'); else toast(`Ripristinata: ${r.nome}`);
     }
@@ -1378,6 +1470,9 @@ document.addEventListener('change', (ev) => {
     caricaStatistiche();
   }
 });
+document.addEventListener('input', (ev) => {
+  if (ev.target.id === 'cerca-note') { S.cercaNote = ev.target.value; const e = $('#elenco-note'); if (e) e.innerHTML = elencoNote(); }
+});
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter' && ev.target.id === 'l-pw') AZ[modoLogin === 'registrati' ? 'registrati' : 'accedi']();
 });
@@ -1399,7 +1494,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
   $('#app').innerHTML = '<div class="login"><div class="marchio"><div class="logo">Baita Santa Lucia</div><small>caricamento…</small></div></div>';
   const link = PROVA ? null : leggiLink();
   if (link) { await avvioRecupero(link); return; }
-  DB.ascolta(() => { if (S.utente) ricaricaPresto(); });
+  DB.ascolta((t) => { if (!S.utente) return; if (t === 'blocco_note') ricaricaNote(); else ricaricaPresto(); });
   try {
     S.utente = await DB.sessione();
     if (S.utente) await avvioUtente(); else renderLogin();
