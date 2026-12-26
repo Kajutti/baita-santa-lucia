@@ -623,8 +623,8 @@ function render(daRealtime) {
   else if (r.v === 'statistiche' && isAdmin()) { app.innerHTML = vistaStatistiche(); if (!daRealtime && S.stat.dati === null) caricaStatistiche(); }
   else if (r.v === 'storico' && isAdmin()) { app.innerHTML = vistaStorico(); if (!daRealtime) caricaStorico(); }
   else if (r.v === 'cestino') { app.innerHTML = vistaCestino(); caricaCestino(); }
-  else if (r.v === 'ordini' && isAdmin()) { app.innerHTML = vistaOrdini(); if (!daRealtime && S.ordini === null) caricaOrdini(); }
-  else if (r.v === 'note') { app.innerHTML = vistaNote(); if (!daRealtime && S.blocco === null) caricaNote(); }
+  else if (r.v === 'ordini' && isAdmin()) { app.innerHTML = vistaOrdini(); if (!daRealtime && (S.ordini === null || S.ordini === 'manca')) caricaOrdini(); }
+  else if (r.v === 'note') { app.innerHTML = vistaNote(); if (!daRealtime && (S.blocco === null || S.blocco === 'manca')) caricaNote(); }
   else app.innerHTML = vistaHome();
   if (daRealtime) { window.scrollTo(0, y); const m2 = document.querySelector('.mapwrap'); if (m2) m2.scrollLeft = mx; } else window.scrollTo(0, 0);
   if (daRealtime && sheetAperto && S.sheet && S.sheet.tipo === 'tavolo') renderSheet();
