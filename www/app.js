@@ -1164,16 +1164,16 @@ let modoLogin = 'accedi';
 function renderLogin(err) {
   const reg = modoLogin === 'registrati';
   $('#app').innerHTML = `${PROVA ? BANNER_PROVA : ''}<div class="login">
-    <div class="marchio"><div class="logo">Baita Santa Lucia</div><small>Prenotazioni tavoli</small></div>
+    <div class="marchio"><img class="marchio-logo" src="icon-512.png" alt="Logo Baita Santa Lucia"><div class="logo">Baita Santa Lucia</div><small>Prenotazioni tavoli</small></div>
     ${reg ? '<label>Nome (come comparirà nelle prenotazioni)</label><input id="l-nome" autocomplete="name">' : ''}
     <label>Email</label><input id="l-email" type="email" autocomplete="email" inputmode="email">
-    <label>Password ${reg ? '(almeno 6 caratteri)' : ''}</label><input id="l-pw" type="password" autocomplete="${reg ? 'new-password' : 'current-password'}">
+    <label>Password ${reg ? '(almeno 6 caratteri)' : ''}</label><div class="pwbox"><input id="l-pw" type="password" autocomplete="${reg ? 'new-password' : 'current-password'}"><button type="button" class="occhio" data-a="occhio" aria-label="Mostra la password">👁</button></div>
     <div class="err">${err ? esc(err) : ''}</div>
     <button class="btn full" data-a="${reg ? 'registrati' : 'accedi'}">${reg ? 'Registrati' : 'Accedi'}</button>
     ${reg || PROVA ? '' : '<button class="link" data-a="dimenticata">Password dimenticata?</button>'}
     <button class="link" data-a="cambialogin">${reg ? 'Hai già un account? Accedi' : 'Nuovo utente? Registrati'}</button></div>`;
 }
-const MARCHIO = '<div class="marchio"><div class="logo">Baita Santa Lucia</div><small>Password dimenticata</small></div>';
+const MARCHIO = '<div class="marchio"><img class="marchio-logo" src="icon-512.png" alt="Logo Baita Santa Lucia"><div class="logo">Baita Santa Lucia</div><small>Password dimenticata</small></div>';
 function renderDimenticata(err, inviata) {
   $('#app').innerHTML = `<div class="login">${MARCHIO}
     ${inviata ? `<div class="avviso giallo">Mail inviata a <b>${MAIL_RISTORANTE}</b>.<br>Aprila, tocca il link e scegli la nuova password. Il link vale un'ora e si usa una volta sola. Se non la vedi, guarda nello spam.</div>`
@@ -1209,8 +1209,8 @@ function renderNuovaPassword(err, scelto) {
   $('#app').innerHTML = `<div class="login">${MARCHIO}
     <label>Di chi è la password?</label><select id="r-utente"><option value="">Scegli…</option>${recupero.utenti.map((u) =>
       `<option value="${esc(u.id)}" ${u.id === scelto ? 'selected' : ''}>${esc(u.nome)} (${esc(u.email || '')})</option>`).join('')}</select>
-    <label>Nuova password (almeno 6 caratteri)</label><input id="r-pw" type="password" autocomplete="new-password">
-    <label>Ripeti la nuova password</label><input id="r-pw2" type="password" autocomplete="new-password">
+    <label>Nuova password (almeno 6 caratteri)</label><div class="pwbox"><input id="r-pw" type="password" autocomplete="new-password"><button type="button" class="occhio" data-a="occhio" aria-label="Mostra la password">👁</button></div>
+    <label>Ripeti la nuova password</label><div class="pwbox"><input id="r-pw2" type="password" autocomplete="new-password"><button type="button" class="occhio" data-a="occhio" aria-label="Mostra la password">👁</button></div>
     <div class="err">${err ? esc(err) : ''}</div>
     <button class="btn full" data-a="salvapassword">Salva la nuova password</button></div>`;
 }
@@ -1250,6 +1250,13 @@ const AZ = {
   'conf-no': () => S.sheet.res(false),
   cambialogin: () => { modoLogin = modoLogin === 'accedi' ? 'registrati' : 'accedi'; renderLogin(); },
   dimenticata: () => renderDimenticata(),
+  occhio(el) {
+    const i = el.previousElementSibling; if (!i) return;
+    const vedi = i.type === 'password';
+    i.type = vedi ? 'text' : 'password';
+    el.textContent = vedi ? '🙈' : '👁'; el.setAttribute('aria-label', vedi ? 'Nascondi la password' : 'Mostra la password');
+    i.focus(); const l = i.value.length; try { i.setSelectionRange(l, l); } catch (e) { /* niente */ }
+  },
   tornalogin: () => { modoLogin = 'accedi'; renderLogin(); },
   async mandalink(el) {
     el.disabled = true;
@@ -1588,7 +1595,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
    AVVIO
    --------------------------------------------------------------------- */
 (async function avvio() {
-  $('#app').innerHTML = '<div class="login"><div class="marchio"><div class="logo">Baita Santa Lucia</div><small>caricamento…</small></div></div>';
+  $('#app').innerHTML = '<div class="login"><div class="marchio"><img class="marchio-logo" src="icon-512.png" alt="Logo Baita Santa Lucia"><div class="logo">Baita Santa Lucia</div><small>caricamento…</small></div></div>';
   const link = PROVA ? null : leggiLink();
   if (link) { await avvioRecupero(link); return; }
   DB.ascolta((t) => { if (!S.utente) return; if (t === 'blocco_note') ricaricaNote(); else if (t === 'ordini') ricaricaOrdini(); else ricaricaPresto(); });

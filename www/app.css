@@ -243,3 +243,10 @@ h3.sez{font-size:15px;margin:16px 0 4px}
 .qx,.qv{width:42px;height:42px;flex:none;border-radius:9px;border:2px solid #c9c1a6;background:#fff;color:transparent;font-size:24px;font-weight:900;line-height:1;padding:0}
 .qx.on{border-color:#e00000;background:#ffe8e8;color:#e00000}
 .qv.on{border-color:#1e9e3a;background:#e4f7e8;color:#1e9e3a}
+
+/* logo nella schermata di accesso e occhio per vedere la password */
+.marchio-logo{display:block;width:120px;height:120px;margin:0 auto 10px;border-radius:50%;background:#fff;object-fit:cover;box-shadow:0 2px 10px rgba(0,0,0,.12)}
+.pwbox{position:relative}
+.pwbox input{padding-right:52px}
+.occhio{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:44px;height:44px;border:0;background:none;font-size:20px;border-radius:50%;cursor:pointer}
+.occhio:active{background:#eee}
