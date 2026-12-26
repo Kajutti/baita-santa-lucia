@@ -197,6 +197,7 @@ function traduciErrore(e) {
   if (/JWT expired|invalid JWT/i.test(m)) return 'Il link è scaduto: chiedine uno nuovo.';
   if (/rate limit/i.test(m)) return 'Troppi tentativi, riprova tra qualche minuto.';
   if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Nessuna connessione a internet.';
+  if (/disegno/i.test(m)) return 'Per la scrittura a mano esegui una volta sql/06_scrittura_a_mano.sql in Supabase.';
   if (/row-level security/i.test(m)) return 'Non hai il permesso (account non ancora approvato?).';
   return m;
 }
@@ -707,7 +708,7 @@ function vistaMappa(r) {
         h += `<div class="righe"><span class="cap">${tot ? tot + '/' : 'max '}${u.cap}</span>`;
         const max = rc[3] > 200 ? 5 : rc[3] > 140 ? 3 : 2;
         pp.slice(0, max).forEach((p) => {
-          h += `<div class="riga ${p.arrivato_il ? 'arr' : ''}">${p.arrivato_il ? '✓' : inRitardo(p) ? '⏰' : ''}<b>x${p.ospiti}</b> ${esc(p.nome)} ${p.orario ? esc(p.orario) : ''}${p.seggioloni ? ' +' + p.seggioloni + 'S' : ''}</div>`;
+          h += `<div class="riga ${p.arrivato_il ? 'arr' : ''}">${p.arrivato_il ? '✓' : inRitardo(p) ? '⏰' : ''}${p.note || p.disegno ? '📝' : ''}<b>x${p.ospiti}</b> ${esc(p.nome)} ${p.orario ? esc(p.orario) : ''}${p.seggioloni ? ' +' + p.seggioloni + 'S' : ''}</div>`;
         });
         if (pp.length > max) h += `<div class="piu">+${pp.length - max} altre…</div>`;
         h += '</div>';
@@ -738,7 +739,7 @@ function cardPren(p, conTavolo) {
   return `<div class="card ${rit ? 'ritardo' : ''} ${p.arrivato_il ? 'arrivata' : ''}"><div class="t">x${p.ospiti} · ${esc(p.nome)}${p.orario ? ' · ' + esc(p.orario) : ''}${conTavolo ? ` <span class="badge">${esc(nomeUnita(p.tavolo))}</span>` : ''}</div>
     ${p.arrivato_il ? `<div class="stato ok">✓ Arrivati alle ${quando(p.arrivato_il).split(' alle ')[1]}</div>` : rit ? '<div class="stato no">⏰ Non ancora arrivati</div>' : ''}
     ${p.telefono ? `<a class="chiama" href="tel:${esc(tel)}">📞 Chiama ${esc(p.telefono)}</a>` : ''}
-    <div class="m">${p.seggioloni ? p.seggioloni + ' seggiolon' + (p.seggioloni > 1 ? 'i' : 'e') + ' · ' : ''}${p.note ? '📝 ' + esc(p.note) : ''}</div>
+    <div class="m">${p.seggioloni ? p.seggioloni + ' seggiolon' + (p.seggioloni > 1 ? 'i' : 'e') + ' · ' : ''}${p.note ? '📝 ' + esc(p.note) : ''}</div>${imgMano(p.disegno)}
     <div class="m">Inserita da <b>${esc(nomeUtente(p.creato_da))}</b> il ${quando(p.creato_il)}${p.modificato_da ? ` · modificata da <b>${esc(nomeUtente(p.modificato_da))}</b> il ${quando(p.modificato_il)}` : ''}</div>
     <div class="a">${p.arrivato_il ? `<button class="btn small sec" data-a="arrivo" data-id="${p.id}" data-v="0">Annulla arrivo</button>` : `<button class="btn small verde" data-a="arrivo" data-id="${p.id}" data-v="1">✓ Arrivati</button>`}<button class="btn small sec" data-a="modpren" data-id="${p.id}">Modifica</button><button class="btn small rosso" data-a="delpren" data-id="${p.id}">Elimina</button></div></div>`;
 }
@@ -771,6 +772,55 @@ function datiCompleti(r, tabella) {
 }
 
 /* ---------- FOGLIO (tavolo, modulo, conferma) ---------- */
+/* ---------- SCRITTURA A MANO (col dito o con la penna del tablet) ---------- */
+const PAD = {};
+const immagineOk = (x) => typeof x === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(x);
+const imgMano = (x) => (immagineOk(x) ? `<img class="manoscritto" src="${x}" alt="Nota scritta a mano">` : '');
+function htmlPad(id, img) {
+  const aperto = immagineOk(img);
+  return `<button type="button" class="btn small sec apripad ${aperto ? 'hidden' : ''}" id="aprip-${id}" data-a="apripad" data-p="${id}">✍️ Scrivi a mano</button>
+    <div class="pad ${aperto ? '' : 'hidden'}" id="pad-${id}"><canvas data-pad="${id}"></canvas>
+    <div class="padbar"><span>Scrivi col dito o con la penna</span><button type="button" class="btn small sec" data-a="padindietro" data-p="${id}">↶ Annulla</button><button type="button" class="btn small sec" data-a="padpulisci" data-p="${id}">Cancella</button></div></div>`;
+}
+function disegnaPad(P) {
+  const { ctx, w, h } = P;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+  if (P.base) { const r = Math.min(w / P.base.width, h / P.base.height); ctx.drawImage(P.base, 0, 0, P.base.width * r, P.base.height * r); }
+  ctx.strokeStyle = '#1b1b1b'; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const t of P.tratti) {
+    ctx.beginPath(); ctx.moveTo(t[0][0], t[0][1]);
+    if (t.length === 1) ctx.lineTo(t[0][0] + 0.1, t[0][1] + 0.1);
+    for (let i = 1; i < t.length; i++) ctx.lineTo(t[i][0], t[i][1]);
+    ctx.stroke();
+  }
+}
+function initPad(id, img) {
+  const c = document.querySelector(`canvas[data-pad="${id}"]`); if (!c || c.offsetParent === null) return;
+  const w = c.clientWidth || 300, h = 240, dpr = Math.min(window.devicePixelRatio || 1, 2);
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.style.height = h + 'px';
+  const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const P = PAD[id] = { c, ctx, w, h, base: null, tratti: [], sporco: false };
+  if (immagineOk(img)) { const im = new Image(); im.onload = () => { P.base = im; disegnaPad(P); }; im.src = img; }
+  disegnaPad(P);
+  let tratto = null;
+  const punto = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  c.addEventListener('pointerdown', (e) => { e.preventDefault(); c.setPointerCapture(e.pointerId); tratto = [punto(e)]; P.tratti.push(tratto); P.sporco = true; disegnaPad(P); });
+  c.addEventListener('pointermove', (e) => { if (!tratto) return; e.preventDefault(); tratto.push(punto(e)); disegnaPad(P); });
+  const fine = () => { tratto = null; };
+  c.addEventListener('pointerup', fine); c.addEventListener('pointercancel', fine);
+}
+function initPads(imgs) { for (const id of Object.keys(imgs)) if (!PAD[id] || !document.body.contains(PAD[id].c)) initPad(id, imgs[id]); }
+// undefined = non toccato (resta com'era) · null = cancellato · stringa = nuovo disegno
+function valorePad(id) {
+  const P = PAD[id]; if (!P || !document.body.contains(P.c) || !P.sporco) return undefined;
+  if (!P.base && !P.tratti.length) return null;
+  const k = Math.min(1, 700 / P.w), o = document.createElement('canvas');
+  o.width = Math.round(P.w * k); o.height = Math.round(P.h * k);
+  const ox = o.getContext('2d'); ox.scale(k, k);
+  disegnaPad(Object.assign({}, P, { ctx: ox }));
+  return o.toDataURL('image/png');
+}
+
 function renderSheet() {
   const sh = $('#sheet'), s = S.sheet;
   if (!s) return;
@@ -828,6 +878,7 @@ function renderSheet() {
       <label>Telefono</label><input id="f-tel" type="tel" inputmode="tel" value="${esc(p.telefono || '')}" placeholder="es. 339 1234567">
       <label>Tavolo</label><select id="f-tav">${unita.some((u) => u.id === p.tavolo) ? '' : '<option value="" selected>— scegli un tavolo —</option>'}${unita.map((u) => `<option value="${u.id}" ${u.id === p.tavolo ? 'selected' : ''}>${esc(u.nome)} (max ${u.cap})</option>`).join('')}</select>
       <label>Note</label><textarea id="f-note" placeholder="allergie, compleanno, cane…">${esc(p.note || '')}</textarea>
+      ${htmlPad('f', p.disegno)}
       <div class="err" id="f-err"></div>
       <div class="azioni"><button class="btn sec" data-a="annullaform">Annulla</button><button class="btn" data-a="salvapren">Salva</button></div>`;
   } else if (s.tipo === 'formordine') {
@@ -843,12 +894,25 @@ function renderSheet() {
     h += `<div class="testasheet"><img class="logonote" src="icon-192.png" alt=""><h3>${n.id ? 'Modifica nota' : 'Nuova nota'}</h3></div>
       <label>Titolo</label><input id="b-titolo" value="${esc(n.titolo || '')}" autocomplete="off" placeholder="es. Ordine verdura">
       <label>Testo</label><textarea id="b-testo" class="testonota" placeholder="Scrivi qui…">${esc(n.testo || '')}</textarea>
+      ${htmlPad('b', n.disegno)}
       <label>Colore</label><div class="colori">${Object.keys(COLORI_NOTA).map((c) => `<button class="col ${(n.colore || 'bianco') === c ? 'on' : ''}" data-a="colblocco" data-c="${c}" style="background:${COLORI_NOTA[c]}" aria-label="${c}"></button>`).join('')}</div>
       <label class="spunta"><input id="b-fissa" type="checkbox" ${n.fissata ? 'checked' : ''}> 📌 In evidenza (resta in cima)</label>
       ${n.id ? `<div class="m" style="margin-top:8px">Scritta da <b>${esc(nomeUtente(n.creato_da))}</b> il ${quando(n.creato_il)}${n.modificato_da ? ` · modificata da <b>${esc(nomeUtente(n.modificato_da))}</b> il ${quando(n.modificato_il)}` : ''}</div>` : ''}
       <div class="err" id="b-err"></div>
       <div class="azioni"><button class="btn sec" data-a="chiudi">Annulla</button><button class="btn" data-a="salvablocco">Salva</button></div>
-      ${n.id ? `<div class="azioni"><button class="btn sec" data-a="condblocco">Condividi</button><button class="btn rosso" data-a="delblocco">Elimina</button></div>` : ''}`;
+      ${n.id ? `<button class="btn full sec" data-a="inviablocco">🍽 Invia a un tavolo (prenotazione)</button><div class="azioni"><button class="btn sec" data-a="condblocco">Condividi</button><button class="btn rosso" data-a="delblocco">Elimina</button></div>` : ''}`;
+  } else if (s.tipo === 'inviablocco') {
+    const n = s.n, oggi = oggiIso();
+    const lista = S.pren.filter((p) => p.data >= oggi).sort((a, b) => a.data.localeCompare(b.data) || (a.servizio === 'pranzo' ? 0 : 1) - (b.servizio === 'pranzo' ? 0 : 1) || ordinaOrario(a, b));
+    h += `<h3>Invia la nota a un tavolo</h3><div class="sub">Scegli la prenotazione: la nota “${esc(n.titolo || (n.testo || '').slice(0, 30) || 'scritta a mano')}” viene aggiunta alle sue note.</div>`;
+    if (!lista.length) h += '<div class="vuoto">Nessuna prenotazione nei prossimi giorni.</div>';
+    let gg = '';
+    lista.forEach((p) => {
+      const k = p.data + p.servizio;
+      if (k !== gg) { gg = k; h += `<div class="sepmenu">${etichettaData(p.data)} · ${SERV[p.servizio]}</div>`; }
+      h += `<button class="sceltapren" data-a="inviaa" data-id="${p.id}"><b>x${p.ospiti} ${esc(p.nome)}</b> ${p.orario ? esc(p.orario) : ''} <span class="badge">${esc(nomeUnita(p.tavolo))}</span></button>`;
+    });
+    h += '<button class="btn full sec" data-a="tornablocco">Indietro</button>';
   } else if (s.tipo === 'formnota') {
     const n = s.n;
     h += `<h3>${n.id ? 'Modifica nota' : 'Nuova nota in agenda'}</h3>
@@ -863,6 +927,9 @@ function renderSheet() {
       <div class="azioni"><button class="btn sec" data-a="chiudi">Annulla</button><button class="btn" data-a="salvanota">Salva</button></div>`;
   }
   sh.innerHTML = h;
+  Object.keys(PAD).forEach((k) => delete PAD[k]);
+  if (s.tipo === 'formpren') initPads({ f: s.p.disegno });
+  if (s.tipo === 'formblocco') initPads({ b: s.n.disegno });
 }
 
 /* ---------- AGENDA (calendario annuale) ---------- */
@@ -1146,7 +1213,7 @@ function elencoNote() {
   if (!lista.length) return `<div class="vuoto">${S.cercaNote ? 'Nessuna nota trovata.' : 'Nessuna nota. Premi “+ Nuova nota” per scriverne una.'}</div>`;
   return lista.map((n) => `<div class="nota" style="background:${COLORI_NOTA[n.colore] || '#fff'}" data-a="modblocco" data-id="${n.id}">
       ${n.fissata ? '<span class="pin">📌</span>' : ''}${n.titolo ? `<div class="nt">${esc(n.titolo)}</div>` : ''}
-      ${n.testo ? `<div class="nx">${esc(n.testo)}</div>` : ''}
+      ${n.testo ? `<div class="nx">${esc(n.testo)}</div>` : ''}${imgMano(n.disegno)}
       <div class="nm">✍️ ${esc(nomeUtente(n.creato_da))} · ${quando(n.creato_il)}${n.modificato_da ? ` · modificata da ${esc(nomeUtente(n.modificato_da))} il ${quando(n.modificato_il)}` : ''}</div></div>`).join('');
 }
 function vistaNote() {
@@ -1367,6 +1434,7 @@ const AZ = {
     const p = S.sheet.p;
     const row = { data: p.data, servizio: p.servizio, tavolo: val('f-tav'), nome: val('f-nome'), ospiti: parseInt(val('f-ospiti'), 10) || 0,
       seggioloni: parseInt(val('f-segg'), 10) || 0, orario: val('f-orario') || null, telefono: val('f-tel') || null, note: val('f-note') || null };
+    const dis = valorePad('f'); if (dis !== undefined) row.disegno = dis;
     const err = (m) => { $('#f-err').textContent = m; };
     if (!row.nome) return err('Scrivi il nome.');
     if (row.ospiti < 1) return err('Indica il numero di ospiti.');
@@ -1492,6 +1560,28 @@ const AZ = {
     try { if (navigator.share) await navigator.share({ title: 'Ordine Baita Santa Lucia', text: testo }); else { await navigator.clipboard.writeText(testo); toast('Lista copiata'); } } catch (e) { /* annullato */ }
   },
 
+  // scrittura a mano
+  apripad(el) { const id = el.dataset.p; el.classList.add('hidden'); $('#pad-' + id).classList.remove('hidden'); initPad(id, null); },
+  padindietro(el) { const P = PAD[el.dataset.p]; if (!P) return; if (P.tratti.length) P.tratti.pop(); P.sporco = true; disegnaPad(P); },
+  padpulisci(el) { const P = PAD[el.dataset.p]; if (!P) return; P.tratti = []; P.base = null; P.sporco = true; disegnaPad(P); },
+  inviablocco() {
+    const n = S.sheet.n, dis = valorePad('b');
+    const att = Object.assign({}, n, { titolo: val('b-titolo') || n.titolo, testo: ($('#b-testo').value || '') || n.testo }, dis !== undefined ? { disegno: dis } : {});
+    S.sheet = { tipo: 'inviablocco', n: att, torna: S.sheet }; renderSheet();
+  },
+  tornablocco() { S.sheet = S.sheet.torna; renderSheet(); },
+  async inviaa(el) {
+    const p = S.pren.find((x) => x.id === el.dataset.id), n = S.sheet.n; if (!p) return;
+    const testo = testoNota(n).trim();
+    const patch = { note: [p.note, testo].filter(Boolean).join('\n') || null };
+    if (immagineOk(n.disegno) && !immagineOk(p.disegno)) patch.disegno = n.disegno;
+    if (!(await chiedi(`Aggiungere la nota alla prenotazione di ${p.nome} (${etichettaData(p.data)}, ${SERV[p.servizio]}, tavolo ${nomeUnita(p.tavolo)})?`, 'Aggiungi'))) return;
+    try {
+      await DB.aggiorna('prenotazioni', p.id, patch); await caricaDati();
+      chiudiSheet(); toast(`Nota aggiunta a ${p.nome}${immagineOk(n.disegno) && immagineOk(p.disegno) ? ' (il disegno a mano c’era già: aggiunto solo il testo)' : ''}`);
+    } catch (e) { toast(traduciErrore(e)); }
+  },
+
   // blocco note
   nuovablocco() { S.sheet = { tipo: 'formblocco', n: { colore: 'bianco', fissata: false } }; apriSheet(); setTimeout(() => { const t = $('#b-testo'); if (t) t.focus(); }, 60); },
   modblocco(el) { const n = (Array.isArray(S.blocco) ? S.blocco : []).find((x) => x.id === el.dataset.id); if (!n) return; S.sheet = { tipo: 'formblocco', n: Object.assign({}, n) }; apriSheet(); },
@@ -1499,7 +1589,9 @@ const AZ = {
   async salvablocco(el) {
     const n = S.sheet.n;
     const row = { titolo: val('b-titolo') || null, testo: ($('#b-testo').value || '').replace(/\s+$/, '') || null, colore: n.colore || 'bianco', fissata: $('#b-fissa').checked };
-    if (!row.titolo && !row.testo) { $('#b-err').textContent = 'Scrivi almeno un titolo o del testo.'; return; }
+    const dis = valorePad('b'); if (dis !== undefined) row.disegno = dis;
+    const haDisegno = dis !== undefined ? !!dis : immagineOk(n.disegno);
+    if (!row.titolo && !row.testo && !haDisegno) { $('#b-err').textContent = 'Scrivi almeno un titolo, del testo o a mano.'; return; }
     el.disabled = true;
     try {
       if (n.id) await DB.aggiorna('blocco_note', n.id, row); else await DB.inserisci('blocco_note', row);

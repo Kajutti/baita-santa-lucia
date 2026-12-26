@@ -90,3 +90,7 @@ Per attivarlo esegui una volta `sql/04_blocco_note.sql` in Supabase (SQL Editor 
 ## Ordini
 Dalla home (solo admin), **🛒 Ordini**: ogni admin ha la sua lista che resta salvata. Per ogni articolo: **✖ rossa** = da ordinare, **✔ verde** = ordinato (ripremere toglie il segno). Il titolare (il primo admin registrato) vede anche le liste degli altri admin, es. *Annelise*; il cameriere non vede niente. Tasto **Condividi** per mandare la lista da ordinare.
 Per attivarlo esegui una volta `sql/05_ordini.sql` in Supabase (SQL Editor → New query → Run).
+
+## Scrittura a mano e note sui tavoli
+Nelle prenotazioni e nel Blocco note c'è **✍️ Scrivi a mano** (col dito o con la penna del tablet). Sulla piantina, una prenotazione con note ha il simbolo **📝**. Da una nota del blocco, **🍽 Invia a un tavolo** la aggiunge alle note di una prenotazione.
+Per attivarlo esegui una volta `sql/06_scrittura_a_mano.sql` in Supabase.
