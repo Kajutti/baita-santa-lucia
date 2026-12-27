@@ -260,6 +260,7 @@ function creaSupabase() {
       ch.subscribe();
       // canale a parte per il blocco note: se la tabella non c'è ancora non disturba gli altri
       sb.channel('baita-ordini').on('postgres_changes', { event: '*', schema: 'public', table: 'ordini' }, () => cb('ordini')).subscribe();
+      sb.channel('baita-ordini-cat').on('postgres_changes', { event: '*', schema: 'public', table: 'ordini_categorie' }, () => cb('ordini')).subscribe();
       sb.channel('baita-ordini-fatti').on('postgres_changes', { event: '*', schema: 'public', table: 'ordini_fatti' }, () => cb('ordini')).subscribe();
       sb.channel('baita-note').on('postgres_changes', { event: '*', schema: 'public', table: 'blocco_note' }, () => cb('blocco_note')).subscribe();
     }
@@ -269,7 +270,7 @@ function creaSupabase() {
 function creaProva() {
   const K = 'baita_prova_v1';
   const carica = () => { try { return JSON.parse(localStorage.getItem(K)) || {}; } catch (e) { return {}; } };
-  let D = Object.assign({ utenti: [], profili: [], prenotazioni: [], assetti: [], agenda: [], storico: [], blocco_note: [], ordini: [], ordini_fatti: [], sess: null }, carica());
+  let D = Object.assign({ utenti: [], profili: [], prenotazioni: [], assetti: [], agenda: [], storico: [], blocco_note: [], ordini: [], ordini_fatti: [], ordini_categorie: [], sess: null }, carica());
   const canale = 'BroadcastChannel' in window ? new BroadcastChannel('baita') : null;
   let ascoltatore = null;
   const salva = (tab) => {
@@ -359,7 +360,7 @@ const S = {
   pren: [], assetti: [], agenda: [], storico: [], cestino: null, online: [], stat: { per: 'mese', da: '', a: '', dati: null, elenco: false },
   zoom: false, mese: null, giornoAgenda: null, filtroStorico: '',
   blocco: null, cercaNote: '',
-  ordini: null, titolare: false, soloDaOrdinare: false, fatti: null, cercaRegistro: '',   // ordini: null = caricamento, 'manca' = tabella non creata   // blocco note: null = caricamento, 'manca' = tabella non ancora creata
+  ordini: null, titolare: false, soloDaOrdinare: false, fatti: null, cercaRegistro: '', categorie: null, catScelta: {}, catChiuse: {},   // ordini: null = caricamento, 'manca' = tabella non creata   // blocco note: null = caricamento, 'manca' = tabella non ancora creata
   sheet: null           // contenuto del foglio aperto
 };
 const isAdmin = () => S.profilo && S.profilo.ruolo === 'admin' && S.profilo.stato === 'attivo';
@@ -889,6 +890,7 @@ function renderSheet() {
     h += `<h3>Modifica articolo</h3><div class="sub">Lista di ${esc(o.lista_di === S.utente.id ? 'te' : nomeUtente(o.lista_di))}</div>
       <label>Articolo</label><input id="o-art" value="${esc(o.articolo)}" autocomplete="off">
       <label>Fornitore abituale</label><input id="o-forn" value="${esc(o.fornitore || '')}" list="fornitori" autocomplete="off" placeholder="es. Panificio Rossi">${listaFornitori()}
+      ${Array.isArray(S.categorie) ? `<label>Categoria</label><select id="o-cat"><option value="">Senza categoria</option>${catDi(o.lista_di).map((c) => `<option value="${c.id}" ${o.categoria_id === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select>` : ''}
       <div class="m" style="margin-top:8px">Aggiunto da <b>${esc(nomeUtente(o.creato_da))}</b> il ${quando(o.creato_il)}</div>
       <div class="err" id="o-err"></div>
       <div class="azioni"><button class="btn sec" data-a="chiudi">Annulla</button><button class="btn" data-a="salvaordine">Salva</button></div>`;
@@ -898,6 +900,13 @@ function renderSheet() {
       storia.forEach((f) => { h += `<div class="reg-riga"><div><b>${esc(f.quantita || '—')}</b>${f.fornitore ? ' · ' + esc(f.fornitore) : ''}<br><small>${quandoFatto(f)} · ${esc(chiFatto(f))}</small></div><button class="btn small sec" data-a="delfatto" data-id="${f.id}" aria-label="Togli">✕</button></div>`; });
     }
     h += `<div class="azioni"><button class="btn rosso" data-a="delordine">Togli dalla lista</button></div>`;
+  } else if (s.tipo === 'formcat') {
+    const c = s.c;
+    h += `<h3>${c.id ? 'Modifica categoria' : 'Nuova categoria'}</h3><div class="sub">Lista di ${esc(c.lista_di === S.utente.id ? 'te' : nomeUtente(c.lista_di))}</div>
+      <label>Nome della categoria</label><input id="c-nome" value="${esc(c.nome || '')}" autocomplete="off" placeholder="es. Verdure, Carne, Latticini, Detersivi">
+      <div class="err" id="c-err"></div>
+      <div class="azioni"><button class="btn sec" data-a="chiudi">Annulla</button><button class="btn" data-a="salvacat">Salva</button></div>
+      ${c.id ? '<div class="azioni"><button class="btn rosso" data-a="delcat">Elimina categoria</button></div><div class="m">Gli articoli della categoria non vengono cancellati: passano in “Senza categoria”.</div>' : ''}`;
   } else if (s.tipo === 'quantita') {
     const o = s.o, ult = fattiDi(o.id)[0];
     h += `<h3>✔ ${esc(o.articolo)}</h3><div class="sub">Quanto hai ordinato e da chi? (si salva nel registro)</div>
@@ -946,6 +955,7 @@ function renderSheet() {
   Object.keys(PAD).forEach((k) => delete PAD[k]);
   if (s.tipo === 'formpren') initPads({ f: s.p.disegno });
   if (s.tipo === 'formblocco') initPads({ b: s.n.disegno });
+  if (s.tipo === 'formcat') setTimeout(() => { const n = $('#c-nome'); if (n && !s.c.id) n.focus(); }, 60);
 }
 
 /* ---------- AGENDA (calendario annuale) ---------- */
@@ -1166,6 +1176,7 @@ async function caricaOrdini() {
     const [righe, tit] = await Promise.all([DB.leggi('ordini'), DB.titolare().catch(() => false)]);
     S.ordini = righe; S.titolare = tit;
     try { S.fatti = await DB.leggi('ordini_fatti'); } catch (e) { S.fatti = 'manca'; }
+    try { S.categorie = await DB.leggi('ordini_categorie'); } catch (e) { S.categorie = 'manca'; }
   } catch (e) { S.ordiniErr = (e && (e.message || e.code)) || String(e); S.ordini = /does not exist|schema cache|PGRST205|42P01/i.test(S.ordiniErr + ' ' + (e && e.code)) ? 'manca' : 'errore'; }
   const v = rotta().v;
   if (v === 'ordini' || v === 'registro') { const y = window.scrollY; $('#app').innerHTML = v === 'ordini' ? vistaOrdini() : vistaRegistro(); window.scrollTo(0, y); }
@@ -1185,29 +1196,57 @@ function fornitoriNoti() {
   return [...set].sort(confrontaIt);
 }
 const listaFornitori = () => `<datalist id="fornitori">${fornitoriNoti().map((f) => `<option value="${esc(f)}">`).join('')}</datalist>`;
+const catDi = (chi) => (Array.isArray(S.categorie) ? S.categorie : []).filter((c) => c.lista_di === chi).sort((a, b) => confrontaIt(a.nome, b.nome));
+function rigaOrdine(o) {
+  const ult = fattiDi(o.id)[0];
+  const info = [o.fornitore ? `🚚 ${esc(o.fornitore)}` : '',
+    ult ? `ultimo: ${ult.quantita ? '<b>' + esc(ult.quantita) + '</b> ' : ''}il ${quandoFatto(ult)}${ult.fornitore && ult.fornitore !== o.fornitore ? ' da ' + esc(ult.fornitore) : ''}`
+      : (o.stato !== 'niente' && o.stato_il ? `${o.stato === 'ordinato' ? 'ordinato' : 'segnato'} da ${esc(nomeUtente(o.stato_da))} il ${quando(o.stato_il)}` : '')].filter(Boolean).join(' · ');
+  return `<div class="voce ${o.stato}">
+    <button class="qx ${o.stato === 'da_ordinare' ? 'on' : ''}" data-a="statoordine" data-id="${o.id}" data-s="da_ordinare" aria-label="Da ordinare">✖</button>
+    <button class="qv ${o.stato === 'ordinato' ? 'on' : ''}" data-a="statoordine" data-id="${o.id}" data-s="ordinato" aria-label="Ordinato">✔</button>
+    <div class="art" data-a="modordine" data-id="${o.id}"><div>${esc(o.articolo)}</div>${info ? `<small>${info}</small>` : ''}</div>
+    <button class="matita" data-a="modordine" data-id="${o.id}" aria-label="Modifica">✏️</button></div>`;
+}
+function righeConLettere(voci) {
+  let lettera = '', h = '';
+  voci.forEach((o) => {
+    const l = (o.articolo.trim()[0] || '').toLocaleUpperCase('it');
+    if (l !== lettera && voci.length > 8) { lettera = l; h += `<div class="lettera">${esc(l)}</div>`; }
+    h += rigaOrdine(o);
+  });
+  return h;
+}
 function listaOrdini(chi, mia) {
   const tutte = (Array.isArray(S.ordini) ? S.ordini : []).filter((o) => o.lista_di === chi);
   const voci = tutte.filter((o) => !S.soloDaOrdinare || o.stato === 'da_ordinare').sort((a, b) => confrontaIt(a.articolo, b.articolo));
   const nDa = tutte.filter((o) => o.stato === 'da_ordinare').length;
+  const cats = catDi(chi), conCat = Array.isArray(S.categorie);
+  const idCat = new Set(cats.map((c) => c.id));
   let h = `<section class="lista-ordini"><div class="testa-ordini"><h2>${mia ? 'I miei ordini' : '🛒 ' + esc(nomeUtente(chi))}</h2>
     <span class="conta ${nDa ? 'rosso' : ''}">${nDa ? `✖ ${nDa} da ordinare` : 'niente da ordinare'}</span></div>
     <div class="aggiungi"><input id="add-${chi}" placeholder="Aggiungi articolo (es. Pane per canederli)" autocomplete="off" data-lista="${chi}">
     <button class="btn" data-a="addordine" data-lista="${chi}" aria-label="Aggiungi">+</button></div>`;
-  if (!voci.length) h += `<div class="vuoto">${tutte.length ? 'Niente da ordinare 👍' : 'Lista vuota: scrivi sopra le cose che ordini di solito.'}</div>`;
-  let lettera = '';
-  voci.forEach((o) => {
-    const l = (o.articolo.trim()[0] || '').toLocaleUpperCase('it');
-    if (l !== lettera && voci.length > 8) { lettera = l; h += `<div class="lettera">${esc(l)}</div>`; }
-    const ult = fattiDi(o.id)[0];
-    const info = [o.fornitore ? `🚚 ${esc(o.fornitore)}` : '',
-      ult ? `ultimo: ${ult.quantita ? '<b>' + esc(ult.quantita) + '</b> ' : ''}il ${quandoFatto(ult)}${ult.fornitore && ult.fornitore !== o.fornitore ? ' da ' + esc(ult.fornitore) : ''}`
-        : (o.stato !== 'niente' && o.stato_il ? `${o.stato === 'ordinato' ? 'ordinato' : 'segnato'} da ${esc(nomeUtente(o.stato_da))} il ${quando(o.stato_il)}` : '')].filter(Boolean).join(' · ');
-    h += `<div class="voce ${o.stato}">
-      <button class="qx ${o.stato === 'da_ordinare' ? 'on' : ''}" data-a="statoordine" data-id="${o.id}" data-s="da_ordinare" aria-label="Da ordinare">✖</button>
-      <button class="qv ${o.stato === 'ordinato' ? 'on' : ''}" data-a="statoordine" data-id="${o.id}" data-s="ordinato" aria-label="Ordinato">✔</button>
-      <div class="art" data-a="modordine" data-id="${o.id}"><div>${esc(o.articolo)}</div>${info ? `<small>${info}</small>` : ''}</div>
-      <button class="matita" data-a="modordine" data-id="${o.id}" aria-label="Modifica">✏️</button></div>`;
-  });
+  if (conCat) {
+    h += `<div class="riga-cat">${cats.length ? `<select id="addcat-${chi}" data-a="sceltacat" data-lista="${chi}" aria-label="Categoria del nuovo articolo">
+      <option value="">📂 Senza categoria</option>${cats.map((c) => `<option value="${c.id}" ${S.catScelta[chi] === c.id ? 'selected' : ''}>📂 ${esc(c.nome)}</option>`).join('')}</select>` : '<span class="m">Puoi dividere la lista in categorie (es. Verdure, Carne).</span>'}
+      <button class="btn small sec" data-a="nuovacat" data-lista="${chi}">＋ Categoria</button></div>`;
+  }
+  if (!voci.length && !cats.length) h += `<div class="vuoto">${tutte.length ? 'Niente da ordinare 👍' : 'Lista vuota: scrivi sopra le cose che ordini di solito.'}</div>`;
+  if (!cats.length) h += righeConLettere(voci);
+  else {
+    const gruppi = cats.map((c) => ({ c, v: voci.filter((o) => o.categoria_id === c.id) }));
+    gruppi.push({ c: null, v: voci.filter((o) => !o.categoria_id || !idCat.has(o.categoria_id)) });
+    gruppi.forEach(({ c, v }) => {
+      if (!c && !v.length) return;
+      if (c && S.soloDaOrdinare && !v.length) return;
+      const k = c ? c.id : 'senza-' + chi, chiusa = !!S.catChiuse[k];
+      const da = v.filter((o) => o.stato === 'da_ordinare').length;
+      h += `<div class="testa-cat"><button class="nomecat" data-a="apricat" data-k="${k}">${chiusa ? '▸' : '▾'} ${c ? esc(c.nome) : 'Senza categoria'} <span class="m">(${v.length}${da ? ` · <span class="rossino">✖ ${da}</span>` : ''})</span></button>
+        ${c ? `<button class="matita" data-a="modcat" data-id="${c.id}" aria-label="Modifica categoria">✏️</button>` : ''}</div>`;
+      if (!chiusa) h += v.length ? v.map(rigaOrdine).join('') : '<div class="vuoto" style="padding-left:6px">Nessun articolo: spostane qui uno con la ✏️.</div>';
+    });
+  }
   if (nDa) h += `<button class="btn small sec" data-a="condordini" data-lista="${chi}" style="margin-top:8px">📤 Condividi la lista da ordinare</button>`;
   return h + '</section>';
 }
@@ -1217,6 +1256,7 @@ function vistaOrdini() {
   if (S.ordini === null) return h + '<div class="vuoto">Caricamento…</div></main>';
   if (S.ordini === 'manca') return h + '<div class="avviso giallo">Gli ordini non sono ancora attivi nel database: esegui una volta il file <b>sql/05_ordini.sql</b> in Supabase (SQL Editor → Run).</div></main>';
   if (S.ordini === 'errore') return h + `<div class="avviso">Gli ordini non si aprono. Errore del database:<br><b>${esc(S.ordiniErr)}</b></div></main>`;
+  if (S.categorie === 'manca' && S.fatti !== 'manca') h += '<div class="avviso giallo">Per le categorie esegui una volta <b>sql/08_categorie_ordini.sql</b> in Supabase.</div>';
   if (S.fatti === 'manca') h += '<div class="avviso giallo">Per salvare quantità, fornitori e il registro degli ordini esegui una volta <b>sql/07_quantita_ordini.sql</b> in Supabase.</div>';
   h += `<div class="riga-ordini"><label class="spunta" style="margin:0"><input type="checkbox" data-a="filtroordini" ${S.soloDaOrdinare ? 'checked' : ''}> Solo da ordinare</label>
     <button class="btn small sec" data-a="vai" data-h="#/registro">📒 Registro ordini</button></div>`;
@@ -1422,7 +1462,7 @@ const AZ = {
   },
   async esci() {
     if (Notif) { try { const pend = await Notif.getPending(); if (pend.notifications.length) await Notif.cancel({ notifications: pend.notifications.map((n) => ({ id: n.id })) }); } catch (e) { console.warn(e); } }
-    await DB.esci(); S.online = []; S.utente = null; S.profilo = null; S.ordini = null; S.fatti = null; S.titolare = false; S.blocco = null; history.replaceState(null, '', '#/'); renderLogin(); },
+    await DB.esci(); S.online = []; S.utente = null; S.profilo = null; S.ordini = null; S.fatti = null; S.categorie = null; S.titolare = false; S.blocco = null; history.replaceState(null, '', '#/'); renderLogin(); },
   async riprova() { await avvioUtente(); },
 
   tavolo(el) { const r = rotta(); S.sheet = { tipo: 'tavolo', data: r.data, serv: r.serv, id: el.dataset.id }; apriSheet(); },
@@ -1597,7 +1637,8 @@ const AZ = {
     if (!testo) { inp.focus(); return; }
     const doppio = (S.ordini || []).find((o) => o.lista_di === chi && o.articolo.toLowerCase() === testo.toLowerCase());
     if (doppio) { toast('È già nella lista: segnalo con la ✖ rossa'); inp.value = ''; return; }
-    try { await DB.inserisci('ordini', { lista_di: chi, articolo: testo, stato: 'da_ordinare' }); await caricaOrdini(); const n = document.getElementById('add-' + chi); if (n) n.focus(); }
+    const riga = { lista_di: chi, articolo: testo, stato: 'da_ordinare' }; const cs = $('#addcat-' + chi); if (cs && cs.value) riga.categoria_id = cs.value;
+    try { await DB.inserisci('ordini', riga); await caricaOrdini(); const n = document.getElementById('add-' + chi); if (n) n.focus(); }
     catch (e) { toast(traduciErrore(e)); }
   },
   async statoordine(el) {
@@ -1606,6 +1647,28 @@ const AZ = {
     if (nuovo === 'ordinato' && Array.isArray(S.fatti)) { S.sheet = { tipo: 'quantita', o: Object.assign({}, o) }; apriSheet(); setTimeout(() => { const q = $('#q-qta'); if (q) q.focus(); }, 60); return; }
     o.stato = nuovo; const y = window.scrollY; $('#app').innerHTML = vistaOrdini(); window.scrollTo(0, y);
     try { await DB.aggiorna('ordini', o.id, { stato: nuovo }); await caricaOrdini(); } catch (e) { toast(traduciErrore(e)); await caricaOrdini(); }
+  },
+  apricat(el) { S.catChiuse[el.dataset.k] = !S.catChiuse[el.dataset.k]; const y = window.scrollY; $('#app').innerHTML = vistaOrdini(); window.scrollTo(0, y); },
+  nuovacat(el) { S.sheet = { tipo: 'formcat', c: { lista_di: el.dataset.lista } }; apriSheet(); },
+  modcat(el) { const c = (S.categorie || []).find((x) => x.id === el.dataset.id); if (!c) return; S.sheet = { tipo: 'formcat', c: Object.assign({}, c) }; apriSheet(); },
+  async salvacat(el) {
+    const c = S.sheet.c, nome = val('c-nome');
+    if (!nome) { $('#c-err').textContent = 'Scrivi il nome della categoria.'; return; }
+    if (catDi(c.lista_di).some((x) => x.id !== c.id && x.nome.toLowerCase() === nome.toLowerCase())) { $('#c-err').textContent = 'Questa categoria c’è già.'; return; }
+    el.disabled = true;
+    try {
+      if (c.id) await DB.aggiorna('ordini_categorie', c.id, { nome });
+      else { const n = await DB.inserisci('ordini_categorie', { lista_di: c.lista_di, nome }); if (n && n.id) S.catScelta[c.lista_di] = n.id; }
+      chiudiSheet(); toast(c.id ? 'Categoria rinominata' : `Categoria “${nome}” creata`); await caricaOrdini();
+    } catch (e) { el.disabled = false; $('#c-err').textContent = traduciErrore(e); }
+  },
+  async delcat() {
+    const c = S.sheet.c;
+    if (!(await chiedi(`Eliminare la categoria “${c.nome}”? Gli articoli restano, senza categoria.`, 'Elimina', true))) return;
+    try {
+      if (PROVA) for (const o of (S.ordini || []).filter((x) => x.categoria_id === c.id)) await DB.aggiorna('ordini', o.id, { categoria_id: null });
+      await DB.elimina('ordini_categorie', c.id); chiudiSheet(); toast('Categoria eliminata'); await caricaOrdini();
+    } catch (e) { toast(traduciErrore(e)); }
   },
   async salvaquantita(el) {
     const o = S.sheet.o, qta = val('q-qta') || null, forn = val('q-forn') || null;
@@ -1626,6 +1689,7 @@ const AZ = {
     const art = val('o-art'); if (!art) { $('#o-err').textContent = 'Scrivi il nome dell\'articolo.'; return; }
     el.disabled = true;
     const patch = { articolo: art }; if (Array.isArray(S.fatti)) patch.fornitore = val('o-forn') || null;
+    if (Array.isArray(S.categorie) && $('#o-cat')) patch.categoria_id = $('#o-cat').value || null;
     try { await DB.aggiorna('ordini', S.sheet.o.id, patch); chiudiSheet(); toast('Articolo modificato'); await caricaOrdini(); } catch (e) { el.disabled = false; $('#o-err').textContent = traduciErrore(e); }
   },
   async delordine() {
@@ -1634,9 +1698,16 @@ const AZ = {
     try { await DB.elimina('ordini', o.id); chiudiSheet(); await caricaOrdini(); } catch (e) { toast(traduciErrore(e)); }
   },
   async condordini(el) {
-    const chi = el.dataset.lista;
-    const voci = (S.ordini || []).filter((o) => o.lista_di === chi && o.stato === 'da_ordinare').map((o) => '• ' + o.articolo).sort((a, b) => a.localeCompare(b, 'it'));
-    const testo = `Ordine Baita Santa Lucia\n${voci.join('\n')}`;
+    const chi = el.dataset.lista, cats = catDi(chi);
+    const da = (S.ordini || []).filter((o) => o.lista_di === chi && o.stato === 'da_ordinare').sort((a, b) => confrontaIt(a.articolo, b.articolo));
+    let righe = [];
+    if (!cats.length) righe = da.map((o) => '• ' + o.articolo);
+    else {
+      cats.forEach((c) => { const v = da.filter((o) => o.categoria_id === c.id); if (v.length) righe.push('', c.nome.toUpperCase(), ...v.map((o) => '• ' + o.articolo)); });
+      const senza = da.filter((o) => !o.categoria_id || !cats.some((c) => c.id === o.categoria_id));
+      if (senza.length) righe.push('', 'ALTRO', ...senza.map((o) => '• ' + o.articolo));
+    }
+    const testo = `Ordine Baita Santa Lucia\n${righe.join('\n').trim()}`;
     try { if (navigator.share) await navigator.share({ title: 'Ordine Baita Santa Lucia', text: testo }); else { await navigator.clipboard.writeText(testo); toast('Lista copiata'); } } catch (e) { /* annullato */ }
   },
 
@@ -1732,6 +1803,7 @@ document.addEventListener('click', (ev) => {
 document.addEventListener('change', (ev) => {
   const el = ev.target;
   if (el.dataset && el.dataset.a === 'assetto') AZ.assetto(el);
+  if (el.dataset && el.dataset.a === 'sceltacat') S.catScelta[el.dataset.lista] = el.value || '';
   if (el.dataset && el.dataset.a === 'filtroordini') { S.soloDaOrdinare = el.checked; $('#app').innerHTML = vistaOrdini(); }
   if (el.dataset && el.dataset.a === 'filtrost') { S.filtroStorico = el.value; $('#app').innerHTML = vistaStorico(); }
   if (el.dataset && el.dataset.a === 'statper') {

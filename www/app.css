@@ -267,3 +267,12 @@ h3.sez{font-size:15px;margin:16px 0 4px}
 .card.reg .qta{color:#1e7a34}
 .reg-riga{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #eee}
 .reg-riga small{color:var(--grigio)}
+
+/* categorie ordini */
+.riga-cat{display:flex;gap:8px;align-items:center;margin:-2px 0 8px;flex-wrap:wrap}
+.riga-cat select{flex:1;min-width:0;padding:9px;font-size:15px}
+.riga-cat .btn{flex:none}
+.testa-cat{display:flex;align-items:center;gap:8px;margin-top:12px;padding:6px 4px;background:#eef3ec;border-radius:10px}
+.nomecat{flex:1;text-align:left;border:0;background:none;font-weight:800;font-size:16px;color:var(--verde);padding:6px 4px}
+.nomecat .m{font-weight:400}
+.rossino{color:#d40000;font-weight:700}
