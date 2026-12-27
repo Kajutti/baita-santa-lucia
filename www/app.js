@@ -1288,7 +1288,7 @@ function elencoRegistro() {
     const d = new Date(f.ordinato_il || f.creato_il), m = `${MESI[d.getMonth()]} ${d.getFullYear()}`;
     if (m !== mese) { mese = m; h += `<div class="lettera" style="text-transform:capitalize">${m}</div>`; }
     const o = art[f.ordine_id];
-    h += `<div class="card reg"><div class="t">${esc(o.articolo)}${f.quantita ? ` · <span class="qta">${esc(f.quantita)}</span>` : ''}</div>
+    h += `<div class="card reg"><button class="cancreg" data-a="delfatto" data-id="${f.id}" data-nome="${esc(o.articolo)}${f.quantita ? ' · ' + esc(f.quantita) : ''}" aria-label="Cancella dal registro">✕</button><div class="t">${esc(o.articolo)}${f.quantita ? ` · <span class="qta">${esc(f.quantita)}</span>` : ''}</div>
       <div class="m">${f.fornitore ? '🚚 ' + esc(f.fornitore) + ' · ' : ''}${quandoFatto(f)} · ordinato da <b>${esc(chiFatto(f))}</b>${S.titolare && o.lista_di !== S.utente.id ? ` · lista di ${esc(nomeUtente(o.lista_di))}` : ''}</div></div>`;
   });
   return h;
@@ -1681,7 +1681,7 @@ const AZ = {
     } catch (e) { el.disabled = false; $('#q-err').textContent = traduciErrore(e); }
   },
   async delfatto(el) {
-    if (!(await chiedi('Togliere questa riga dal registro?', 'Togli', true))) return;
+    if (!(await chiedi(`Cancellare dal registro${el.dataset.nome ? ' “' + el.dataset.nome + '”' : ' questa riga'}?`, 'Cancella', true))) return;
     try { await DB.elimina('ordini_fatti', el.dataset.id); await caricaOrdini(); renderSheet(); } catch (e) { toast(traduciErrore(e)); renderSheet(); }
   },
   modordine(el) { const o = (S.ordini || []).find((x) => x.id === el.dataset.id); if (!o) return; S.sheet = { tipo: 'formordine', o: Object.assign({}, o) }; apriSheet(); },

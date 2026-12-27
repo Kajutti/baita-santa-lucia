@@ -276,3 +276,6 @@ h3.sez{font-size:15px;margin:16px 0 4px}
 .nomecat{flex:1;text-align:left;border:0;background:none;font-weight:800;font-size:16px;color:var(--verde);padding:6px 4px}
 .nomecat .m{font-weight:400}
 .rossino{color:#d40000;font-weight:700}
+
+.card.reg{position:relative;padding-right:56px}
+.cancreg{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:40px;height:40px;border-radius:9px;border:1px solid #e6b3ae;background:#fff;color:var(--rosso);font-size:18px;font-weight:700}
