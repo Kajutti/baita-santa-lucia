@@ -279,3 +279,5 @@ h3.sez{font-size:15px;margin:16px 0 4px}
 
 .card.reg{position:relative;padding-right:56px}
 .cancreg{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:40px;height:40px;border-radius:9px;border:1px solid #e6b3ae;background:#fff;color:var(--rosso);font-size:18px;font-weight:700}
+
+.badge.ordini{background:#e2eef8;color:#1d4f86}

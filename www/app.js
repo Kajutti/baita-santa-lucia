@@ -198,6 +198,7 @@ function traduciErrore(e) {
   if (/rate limit/i.test(m)) return 'Troppi tentativi, riprova tra qualche minuto.';
   if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Nessuna connessione a internet.';
   if (/disegno/i.test(m)) return 'Per la scrittura a mano esegui una volta sql/06_scrittura_a_mano.sql in Supabase.';
+  if (/aiuto cuoco/i.test(m)) return 'Non hai il permesso per questa modifica: puoi solo segnare ✖ / ✔ e aggiungere articoli.';
   if (/row-level security/i.test(m)) return 'Non hai il permesso (account non ancora approvato?).';
   return m;
 }
@@ -241,6 +242,7 @@ function creaSupabase() {
     },
     async ripristina(id) { ok(await sb.rpc('ripristina', { sid: id })); },
     async titolare() { return !!ok(await sb.rpc('sono_titolare')); },
+    async titolareId() { return ok(await sb.rpc('titolare_id')); },
     // chi è collegato adesso (Realtime Presence)
     online(io, cb) {
       if (canaleOnline) { sb.removeChannel(canaleOnline); canaleOnline = null; }
@@ -260,6 +262,7 @@ function creaSupabase() {
       ch.subscribe();
       // canale a parte per il blocco note: se la tabella non c'è ancora non disturba gli altri
       sb.channel('baita-ordini').on('postgres_changes', { event: '*', schema: 'public', table: 'ordini' }, () => cb('ordini')).subscribe();
+      sb.channel('baita-aiuto').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'registro_aiuto' }, () => cb('ordini')).subscribe();
       sb.channel('baita-ordini-cat').on('postgres_changes', { event: '*', schema: 'public', table: 'ordini_categorie' }, () => cb('ordini')).subscribe();
       sb.channel('baita-ordini-fatti').on('postgres_changes', { event: '*', schema: 'public', table: 'ordini_fatti' }, () => cb('ordini')).subscribe();
       sb.channel('baita-note').on('postgres_changes', { event: '*', schema: 'public', table: 'blocco_note' }, () => cb('blocco_note')).subscribe();
@@ -345,6 +348,7 @@ function creaProva() {
     },
     online(io, cb) { cb(io ? [{ id: io.id, nome: io.nome }] : []); },
     async prenotazioniPeriodo(da, a) { return this.leggi('prenotazioni', { da, a }); },
+    async titolareId() { const a = D.profili.filter((p) => p.ruolo === 'admin' && p.stato === 'attivo').sort((x, y) => (x.creato_il || '').localeCompare(y.creato_il || ''))[0]; return a ? a.id : null; },
     async titolare() { const a = D.profili.filter((p) => p.ruolo === 'admin' && p.stato === 'attivo').sort((x, y) => (x.creato_il || '').localeCompare(y.creato_il || ''))[0]; return !!a && a.id === D.sess; },
     ascolta(cb) { ascoltatore = cb; }
   };
@@ -360,10 +364,11 @@ const S = {
   pren: [], assetti: [], agenda: [], storico: [], cestino: null, online: [], stat: { per: 'mese', da: '', a: '', dati: null, elenco: false },
   zoom: false, mese: null, giornoAgenda: null, filtroStorico: '',
   blocco: null, cercaNote: '',
-  ordini: null, titolare: false, soloDaOrdinare: false, fatti: null, cercaRegistro: '', categorie: null, catScelta: {}, catChiuse: {},   // ordini: null = caricamento, 'manca' = tabella non creata   // blocco note: null = caricamento, 'manca' = tabella non ancora creata
+  ordini: null, titolare: false, soloDaOrdinare: false, fatti: null, cercaRegistro: '', titolareId: null, attivita: null, categorie: null, catScelta: {}, catChiuse: {},   // ordini: null = caricamento, 'manca' = tabella non creata   // blocco note: null = caricamento, 'manca' = tabella non ancora creata
   sheet: null           // contenuto del foglio aperto
 };
 const isAdmin = () => S.profilo && S.profilo.ruolo === 'admin' && S.profilo.stato === 'attivo';
+const isAiuto = () => S.profilo && S.profilo.ruolo === 'ordini' && S.profilo.stato === 'attivo';   // aiuto cuoco: vede solo gli ordini del titolare
 const nomeUtente = (id) => (id && S.profili[id] ? S.profili[id].nome : (id ? 'utente sconosciuto' : '—'));
 
 async function caricaDati() {
@@ -559,6 +564,7 @@ function rotta() {
   if (h[0] === 'note') return { v: 'note' };
   if (h[0] === 'ordini') return { v: 'ordini' };
   if (h[0] === 'registro') return { v: 'registro' };
+  if (h[0] === 'attivita') return { v: 'attivita' };
   return { v: 'home' };
 }
 const vai = (h) => { if (location.hash === h) render(); else location.hash = h; };
@@ -627,6 +633,8 @@ function render(daRealtime) {
   else if (r.v === 'statistiche' && isAdmin()) { app.innerHTML = vistaStatistiche(); if (!daRealtime && S.stat.dati === null) caricaStatistiche(); }
   else if (r.v === 'storico' && isAdmin()) { app.innerHTML = vistaStorico(); if (!daRealtime) caricaStorico(); }
   else if (r.v === 'cestino') { app.innerHTML = vistaCestino(); caricaCestino(); }
+  else if (isAiuto()) { app.innerHTML = vistaOrdini(); if (!daRealtime && (S.ordini === null || typeof S.ordini === 'string')) caricaOrdini(); }
+  else if (r.v === 'attivita' && isAdmin()) { app.innerHTML = vistaAttivita(); if (!daRealtime) caricaAttivita(); }
   else if (r.v === 'registro' && isAdmin()) { app.innerHTML = vistaRegistro(); if (!daRealtime && (S.ordini === null || typeof S.ordini === 'string')) caricaOrdini(); }
   else if (r.v === 'ordini' && isAdmin()) { app.innerHTML = vistaOrdini(); if (!daRealtime && (S.ordini === null || typeof S.ordini === 'string')) caricaOrdini(); }
   else if (r.v === 'note') { app.innerHTML = vistaNote(); if (!daRealtime && (S.blocco === null || typeof S.blocco === 'string')) caricaNote(); }
@@ -1007,20 +1015,20 @@ function vistaAgenda(r) {
 /* ---------- UTENTI (solo admin) ---------- */
 function vistaUtenti() {
   let h = barra('Utenti', 'chi può usare l\'app', true) + '<main>';
-  h += '<div class="avviso giallo">Per aggiungere qualcuno (tua sorella, il cameriere): installa l\'app sul suo telefono, premi <b>Registrati</b> con la sua mail e una password. Poi lo approvi qui sotto.</div>';
+  h += '<div class="avviso giallo">Per aggiungere qualcuno (tua sorella, il cameriere, l\'aiuto cuoco): installa l\'app sul suo telefono, premi <b>Registrati</b> con la sua mail e una password. Poi lo approvi qui sotto.</div>';
   const peso = (p) => (p.stato === 'in_attesa' ? 0 : 1);
   const lista = Object.values(S.profili).sort((a, b) => peso(a) - peso(b) || a.nome.localeCompare(b.nome));
   lista.forEach((p) => {
     const io = p.id === S.utente.id;
-    h += `<div class="card"><div class="t">${esc(p.nome)} ${p.ruolo === 'admin' ? '<span class="badge admin">admin</span>' : '<span class="badge">utente</span>'}
+    h += `<div class="card"><div class="t">${esc(p.nome)} ${p.ruolo === 'admin' ? '<span class="badge admin">admin</span>' : p.ruolo === 'ordini' ? '<span class="badge ordini">solo ordini</span>' : '<span class="badge">utente</span>'}
       ${p.stato === 'in_attesa' ? '<span class="badge attesa">da approvare</span>' : p.stato === 'disattivato' ? '<span class="badge off">disattivato</span>' : ''}${io ? ' <span class="badge">sei tu</span>' : ''}</div>
       <div class="m">${esc(p.email || '')}</div>`;
     if (!io) {
       h += '<div class="a">';
       if (p.stato !== 'attivo') h += `<button class="btn small" data-a="utente" data-id="${p.id}" data-k="stato" data-v="attivo">${p.stato === 'in_attesa' ? 'Approva' : 'Riattiva'}</button>`;
       else h += `<button class="btn small rosso" data-a="utente" data-id="${p.id}" data-k="stato" data-v="disattivato">Disattiva</button>`;
-      h += p.ruolo === 'admin' ? `<button class="btn small sec" data-a="utente" data-id="${p.id}" data-k="ruolo" data-v="utente">Rendi utente</button>`
-        : `<button class="btn small sec" data-a="utente" data-id="${p.id}" data-k="ruolo" data-v="admin">Rendi admin</button>`;
+      const RUOLI = { admin: 'Rendi admin', utente: 'Rendi utente', ordini: 'Solo ordini (aiuto cuoco)' };
+      Object.keys(RUOLI).filter((r) => r !== p.ruolo).forEach((r) => { h += `<button class="btn small sec" data-a="utente" data-id="${p.id}" data-k="ruolo" data-v="${r}">${RUOLI[r]}</button>`; });
       h += '</div>';
     }
     h += '</div>';
@@ -1175,11 +1183,12 @@ async function caricaOrdini() {
   try {
     const [righe, tit] = await Promise.all([DB.leggi('ordini'), DB.titolare().catch(() => false)]);
     S.ordini = righe; S.titolare = tit;
+    if (isAiuto()) { try { S.titolareId = await DB.titolareId(); } catch (e) { S.titolareId = null; } }
     try { S.fatti = await DB.leggi('ordini_fatti'); } catch (e) { S.fatti = 'manca'; }
     try { S.categorie = await DB.leggi('ordini_categorie'); } catch (e) { S.categorie = 'manca'; }
   } catch (e) { S.ordiniErr = (e && (e.message || e.code)) || String(e); S.ordini = /does not exist|schema cache|PGRST205|42P01/i.test(S.ordiniErr + ' ' + (e && e.code)) ? 'manca' : 'errore'; }
   const v = rotta().v;
-  if (v === 'ordini' || v === 'registro') { const y = window.scrollY; $('#app').innerHTML = v === 'ordini' ? vistaOrdini() : vistaRegistro(); window.scrollTo(0, y); }
+  if (isAiuto() || v === 'ordini' || v === 'registro') { const y = window.scrollY; $('#app').innerHTML = (isAiuto() || v === 'ordini') ? vistaOrdini() : vistaRegistro(); window.scrollTo(0, y); }
   if (sheetAperto && S.sheet && S.sheet.tipo === 'formordine' && !document.activeElement.closest('#sheet')) renderSheet();
 }
 let ordiniTimer = null;
@@ -1205,8 +1214,8 @@ function rigaOrdine(o) {
   return `<div class="voce ${o.stato}">
     <button class="qx ${o.stato === 'da_ordinare' ? 'on' : ''}" data-a="statoordine" data-id="${o.id}" data-s="da_ordinare" aria-label="Da ordinare">✖</button>
     <button class="qv ${o.stato === 'ordinato' ? 'on' : ''}" data-a="statoordine" data-id="${o.id}" data-s="ordinato" aria-label="Ordinato">✔</button>
-    <div class="art" data-a="modordine" data-id="${o.id}"><div>${esc(o.articolo)}</div>${info ? `<small>${info}</small>` : ''}</div>
-    <button class="matita" data-a="modordine" data-id="${o.id}" aria-label="Modifica">✏️</button></div>`;
+    <div class="art" ${isAiuto() ? '' : `data-a="modordine" data-id="${o.id}"`}><div>${esc(o.articolo)}</div>${info ? `<small>${info}</small>` : ''}</div>
+    ${isAiuto() ? '' : `<button class="matita" data-a="modordine" data-id="${o.id}" aria-label="Modifica">✏️</button>`}</div>`;
 }
 function righeConLettere(voci) {
   let lettera = '', h = '';
@@ -1229,8 +1238,8 @@ function listaOrdini(chi, mia) {
     <button class="btn" data-a="addordine" data-lista="${chi}" aria-label="Aggiungi">+</button></div>`;
   if (conCat) {
     h += `<div class="riga-cat">${cats.length ? `<select id="addcat-${chi}" data-a="sceltacat" data-lista="${chi}" aria-label="Categoria del nuovo articolo">
-      <option value="">📂 Senza categoria</option>${cats.map((c) => `<option value="${c.id}" ${S.catScelta[chi] === c.id ? 'selected' : ''}>📂 ${esc(c.nome)}</option>`).join('')}</select>` : '<span class="m">Puoi dividere la lista in categorie (es. Verdure, Carne).</span>'}
-      <button class="btn small sec" data-a="nuovacat" data-lista="${chi}">＋ Categoria</button></div>`;
+      <option value="">📂 Senza categoria</option>${cats.map((c) => `<option value="${c.id}" ${S.catScelta[chi] === c.id ? 'selected' : ''}>📂 ${esc(c.nome)}</option>`).join('')}</select>` : (isAiuto() ? '' : '<span class="m">Puoi dividere la lista in categorie (es. Verdure, Carne).</span>')}
+      ${isAiuto() ? '' : `<button class="btn small sec" data-a="nuovacat" data-lista="${chi}">＋ Categoria</button>`}</div>`;
   }
   if (!voci.length && !cats.length) h += `<div class="vuoto">${tutte.length ? 'Niente da ordinare 👍' : 'Lista vuota: scrivi sopra le cose che ordini di solito.'}</div>`;
   if (!cats.length) h += righeConLettere(voci);
@@ -1243,14 +1252,22 @@ function listaOrdini(chi, mia) {
       const k = c ? c.id : 'senza-' + chi, chiusa = !!S.catChiuse[k];
       const da = v.filter((o) => o.stato === 'da_ordinare').length;
       h += `<div class="testa-cat"><button class="nomecat" data-a="apricat" data-k="${k}">${chiusa ? '▸' : '▾'} ${c ? esc(c.nome) : 'Senza categoria'} <span class="m">(${v.length}${da ? ` · <span class="rossino">✖ ${da}</span>` : ''})</span></button>
-        ${c ? `<button class="matita" data-a="modcat" data-id="${c.id}" aria-label="Modifica categoria">✏️</button>` : ''}</div>`;
-      if (!chiusa) h += v.length ? v.map(rigaOrdine).join('') : '<div class="vuoto" style="padding-left:6px">Nessun articolo: spostane qui uno con la ✏️.</div>';
+        ${c && !isAiuto() ? `<button class="matita" data-a="modcat" data-id="${c.id}" aria-label="Modifica categoria">✏️</button>` : ''}</div>`;
+      if (!chiusa) h += v.length ? v.map(rigaOrdine).join('') : `<div class="vuoto" style="padding-left:6px">${isAiuto() ? 'Nessun articolo.' : 'Nessun articolo: spostane qui uno con la ✏️.'}</div>`;
     });
   }
   if (nDa) h += `<button class="btn small sec" data-a="condordini" data-lista="${chi}" style="margin-top:8px">📤 Condividi la lista da ordinare</button>`;
   return h + '</section>';
 }
 function vistaOrdini() {
+  if (isAiuto()) {
+    let a = `<div class="top"><img class="logonote" src="icon-192.png" alt="Baita Santa Lucia"><h1>Ordini<small>${esc(S.profilo.nome)} · ✖ da ordinare · ✔ ordinato</small></h1>
+      <button class="btn small sec" data-a="esci" style="background:#fff">Esci</button></div>${PROVA ? BANNER_PROVA : ''}<main>`;
+    if (S.ordini === null) return a + '<div class="vuoto">Caricamento…</div></main>';
+    if (typeof S.ordini === 'string' || !S.titolareId) return a + `<div class="avviso">Gli ordini non si aprono. ${esc(S.ordiniErr || 'Chiedi al titolare di controllare il tuo accesso.')}</div></main>`;
+    a += `<label class="spunta" style="margin:0 0 10px"><input type="checkbox" data-a="filtroordini" ${S.soloDaOrdinare ? 'checked' : ''}> Solo da ordinare</label>`;
+    return a + listaOrdini(S.titolareId, false) + '</main>';
+  }
   let h = `<div class="top"><button class="ico" data-a="indietro" aria-label="Indietro">←</button>
     <img class="logonote" src="icon-192.png" alt="Baita Santa Lucia"><h1>Ordini<small>✖ rossa = da ordinare · ✔ verde = ordinato</small></h1></div>${PROVA ? BANNER_PROVA : ''}<main>`;
   if (S.ordini === null) return h + '<div class="vuoto">Caricamento…</div></main>';
@@ -1259,7 +1276,7 @@ function vistaOrdini() {
   if (S.categorie === 'manca' && S.fatti !== 'manca') h += '<div class="avviso giallo">Per le categorie esegui una volta <b>sql/08_categorie_ordini.sql</b> in Supabase.</div>';
   if (S.fatti === 'manca') h += '<div class="avviso giallo">Per salvare quantità, fornitori e il registro degli ordini esegui una volta <b>sql/07_quantita_ordini.sql</b> in Supabase.</div>';
   h += `<div class="riga-ordini"><label class="spunta" style="margin:0"><input type="checkbox" data-a="filtroordini" ${S.soloDaOrdinare ? 'checked' : ''}> Solo da ordinare</label>
-    <button class="btn small sec" data-a="vai" data-h="#/registro">📒 Registro ordini</button></div>`;
+    <span><button class="btn small sec" data-a="vai" data-h="#/registro">📒 Registro ordini</button>${S.titolare ? ' <button class="btn small sec" data-a="vai" data-h="#/attivita">👀 Aiuto cuoco</button>' : ''}</span></div>`;
   h += listaOrdini(S.utente.id, true);
   if (S.titolare) {
     Object.values(S.profili).filter((p) => p.id !== S.utente.id && p.ruolo === 'admin' && p.stato === 'attivo')
@@ -1292,6 +1309,29 @@ function elencoRegistro() {
       <div class="m">${f.fornitore ? '🚚 ' + esc(f.fornitore) + ' · ' : ''}${quandoFatto(f)} · ordinato da <b>${esc(chiFatto(f))}</b>${S.titolare && o.lista_di !== S.utente.id ? ` · lista di ${esc(nomeUtente(o.lista_di))}` : ''}</div></div>`;
   });
   return h;
+}
+
+/* ---------- ATTIVITÀ DELL'AIUTO CUOCO (solo titolare) ---------- */
+async function caricaAttivita() {
+  try { S.attivita = (await DB.leggi('registro_aiuto')).sort((a, b) => (b.quando || '').localeCompare(a.quando || '')); }
+  catch (e) { S.attivita = 'manca'; }
+  if (rotta().v === 'attivita') $('#app').innerHTML = vistaAttivita();
+}
+function vistaAttivita() {
+  let h = `<div class="top"><button class="ico" data-a="indietro" aria-label="Indietro">←</button>
+    <img class="logonote" src="icon-192.png" alt="Baita Santa Lucia"><h1>Aiuto cuoco<small>tutto quello che ha fatto negli ordini</small></h1></div>${PROVA ? BANNER_PROVA : ''}<main>`;
+  h += '<div class="avviso giallo">Per dare l’accesso: l’aiuto cuoco si registra dall’app, poi in <b>👥 Utenti</b> premi <b>Approva</b> e <b>Solo ordini</b>. Vedrà solo la tua lista ordini: può aggiungere articoli, mettere ✖ e ✔ e scrivere le quantità, ma non può cancellare né modificare.</div>';
+  if (S.attivita === undefined || S.attivita === null) return h + '<div class="vuoto">Caricamento…</div></main>';
+  if (S.attivita === 'manca') return h + '<div class="avviso">Esegui una volta <b>sql/09_aiuto_ordini.sql</b> in Supabase.</div></main>';
+  if (!S.attivita.length) return h + '<div class="vuoto">Ancora nessuna azione.</div></main>';
+  let giorno = '';
+  S.attivita.forEach((a) => {
+    const d = new Date(a.quando), g = `${GIORNI[d.getDay()]} ${d.getDate()} ${MESI[d.getMonth()]}`;
+    if (g !== giorno) { giorno = g; h += `<div class="lettera">${g}</div>`; }
+    h += `<div class="card"><div class="m">${pad(d.getHours())}:${pad(d.getMinutes())} · <b>${esc(a.utente_nome || '')}</b></div>
+      <div style="margin-top:3px">${esc(a.azione)}: <b>${esc(a.articolo || '')}</b>${a.dettagli ? ` <span class="qta">(${esc(a.dettagli)})</span>` : ''}</div></div>`;
+  });
+  return h + '</main>';
 }
 
 /* ---------- BLOCCO NOTE (condiviso da tutto lo staff) ---------- */
@@ -1462,7 +1502,7 @@ const AZ = {
   },
   async esci() {
     if (Notif) { try { const pend = await Notif.getPending(); if (pend.notifications.length) await Notif.cancel({ notifications: pend.notifications.map((n) => ({ id: n.id })) }); } catch (e) { console.warn(e); } }
-    await DB.esci(); S.online = []; S.utente = null; S.profilo = null; S.ordini = null; S.fatti = null; S.categorie = null; S.titolare = false; S.blocco = null; history.replaceState(null, '', '#/'); renderLogin(); },
+    await DB.esci(); S.online = []; S.utente = null; S.profilo = null; S.ordini = null; S.fatti = null; S.categorie = null; S.titolareId = null; S.attivita = null; S.titolare = false; S.blocco = null; history.replaceState(null, '', '#/'); renderLogin(); },
   async riprova() { await avvioUtente(); },
 
   tavolo(el) { const r = rotta(); S.sheet = { tipo: 'tavolo', data: r.data, serv: r.serv, id: el.dataset.id }; apriSheet(); },
@@ -1675,7 +1715,7 @@ const AZ = {
     el.disabled = true;
     try {
       await DB.inserisci('ordini_fatti', { ordine_id: o.id, quantita: qta, fornitore: forn });
-      const patch = { stato: 'ordinato' }; if (forn && !o.fornitore) patch.fornitore = forn;
+      const patch = { stato: 'ordinato' }; if (forn && !o.fornitore && !isAiuto()) patch.fornitore = forn;
       await DB.aggiorna('ordini', o.id, patch);
       chiudiSheet(); toast(`Registrato: ${o.articolo}${qta ? ' · ' + qta : ''}`); await caricaOrdini();
     } catch (e) { el.disabled = false; $('#q-err').textContent = traduciErrore(e); }

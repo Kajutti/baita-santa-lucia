@@ -96,3 +96,6 @@ Per attivarlo esegui una volta `sql/05_ordini.sql` in Supabase (SQL Editor → N
 ## Scrittura a mano e note sui tavoli
 Nelle prenotazioni e nel Blocco note c'è **✍️ Scrivi a mano** (col dito o con la penna del tablet). Sulla piantina, una prenotazione con note ha il simbolo **📝**. Da una nota del blocco, **🍽 Invia a un tavolo** la aggiunge alle note di una prenotazione.
 Per attivarlo esegui una volta `sql/06_scrittura_a_mano.sql` in Supabase.
+
+## Aiuto cuoco (solo ordini)
+In **👥 Utenti** il tasto **Solo ordini (aiuto cuoco)** dà a una persona l'accesso alla sola lista ordini del titolare: può aggiungere articoli, mettere ✖ / ✔ e scrivere le quantità, ma non può cancellare, rinominare o cambiare categorie, e non vede prenotazioni né altro. Tutto quello che fa è nel registro **👀 Aiuto cuoco** (negli Ordini), visibile solo al titolare. Serve `sql/09_aiuto_ordini.sql`.
