@@ -85,6 +85,7 @@ Funziona come un'app, con gli stessi dati in tempo reale.
 
 ## Blocco note
 Dalla home, **📝 Blocco note**: note condivise con tutto lo staff (titolo, testo, colore, 📌 in evidenza), con ricerca, chi le ha scritte o modificate, storico e recupero dal Cestino.
+Nel **🗑 Cestino** il titolare ha anche **✕ Elimina per sempre** (con conferma): toglie l'elemento e le sue copie nello storico, senza ritorno. Serve `sql/10_cestino_elimina.sql`.
 Per attivarlo esegui una volta `sql/04_blocco_note.sql` in Supabase (SQL Editor → New query → Run).
 
 ## Ordini

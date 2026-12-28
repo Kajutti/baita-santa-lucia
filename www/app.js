@@ -199,6 +199,7 @@ function traduciErrore(e) {
   if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Nessuna connessione a internet.';
   if (/disegno/i.test(m)) return 'Per la scrittura a mano esegui una volta sql/06_scrittura_a_mano.sql in Supabase.';
   if (/aiuto cuoco/i.test(m)) return 'Non hai il permesso per questa modifica: puoi solo segnare ✖ / ✔ e aggiungere articoli.';
+  if (/elimina_per_sempre/i.test(m)) return 'Per eliminare per sempre esegui una volta sql/10_cestino_elimina.sql in Supabase.';
   if (/row-level security/i.test(m)) return 'Non hai il permesso (account non ancora approvato?).';
   return m;
 }
@@ -241,6 +242,7 @@ function creaSupabase() {
       return out;
     },
     async ripristina(id) { ok(await sb.rpc('ripristina', { sid: id })); },
+    async eliminaPerSempre(id) { ok(await sb.rpc('elimina_per_sempre', { sid: id })); },
     async titolare() { return !!ok(await sb.rpc('sono_titolare')); },
     async titolareId() { return ok(await sb.rpc('titolare_id')); },
     // chi è collegato adesso (Realtime Presence)
@@ -337,7 +339,7 @@ function creaProva() {
     },
     async cestino() {
       const limite = new Date(Date.now() - 90 * 864e5).toISOString();
-      return D.storico.filter((x) => x.azione === 'cancellata' && ['prenotazioni', 'agenda'].includes(x.tabella) && x.quando > limite && x.prima
+      return D.storico.filter((x) => x.azione === 'cancellata' && ['prenotazioni', 'agenda', 'blocco_note'].includes(x.tabella) && x.quando > limite && x.prima
         && !D[x.tabella].some((r) => r.id === x.prima.id));
     },
     async ripristina(id) {
@@ -345,6 +347,13 @@ function creaProva() {
       if (D[x.tabella].some((r) => r.id === x.prima.id)) throw new Error('Già ripristinata');
       const r = Object.assign({}, x.prima, { modificato_da: D.sess, modificato_il: new Date().toISOString() });
       D[x.tabella].push(r); log('ripristinata', x.tabella, null, r); salva(x.tabella);
+    },
+    async eliminaPerSempre(id) {
+      const x = D.storico.find((y) => y.id === id && y.azione === 'cancellata'); if (!x) throw new Error('Elemento non trovato nel cestino');
+      if (!(await this.titolare())) throw new Error('Solo il titolare può eliminare per sempre');
+      if (D[x.tabella].some((r) => r.id === x.record_id)) throw new Error('È stata ripristinata: non è più nel cestino');
+      D.storico = D.storico.filter((y) => !(y.tabella === x.tabella && y.record_id === x.record_id));
+      log('eliminata per sempre', x.tabella, null, null); D.storico[0].record_id = x.record_id; salva(x.tabella);
     },
     online(io, cb) { cb(io ? [{ id: io.id, nome: io.nome }] : []); },
     async prenotazioniPeriodo(da, a) { return this.leggi('prenotazioni', { da, a }); },
@@ -1043,8 +1052,10 @@ async function caricaStorico() {
   if (rotta().v === 'storico') $('#app').innerHTML = vistaStorico();
 }
 const CAMPI = { nome: 'nome', telefono: 'telefono', ospiti: 'ospiti', seggioloni: 'seggioloni', orario: 'orario', note: 'note', tavolo: 'tavolo', data: 'giorno', servizio: 'servizio', arrivato_il: 'arrivo' };
+const NOME_TAB = { prenotazioni: 'prenotazione', agenda: 'nota in agenda', blocco_note: 'nota del blocco' };
 function descriviStorico(s) {
   const r = s.dopo || s.prima || {};
+  if (s.azione === 'eliminata per sempre') return `<div class="azione cancellata">eliminata per sempre ${NOME_TAB[s.tabella] || ''}</div>`;
   if (s.tabella === 'prenotazioni' || s.tabella === 'agenda') {
     const cosa = s.tabella === 'agenda' ? 'nota in agenda' : 'prenotazione';
     let t = `<div class="azione ${esc(s.azione)}">${esc(s.azione)} ${cosa}</div>` + datiCompleti(r, s.tabella);
@@ -1163,7 +1174,7 @@ function vistaStatistiche() {
 
 /* ---------- CESTINO (tutti gli utenti attivi) ---------- */
 async function caricaCestino() {
-  try { S.cestino = await DB.cestino(); } catch (e) { S.cestino = []; toast(traduciErrore(e)); }
+  try { [S.cestino, S.titolare] = await Promise.all([DB.cestino(), DB.titolare().catch(() => false)]); } catch (e) { S.cestino = []; toast(traduciErrore(e)); }
   if (rotta().v === 'cestino') $('#app').innerHTML = vistaCestino();
 }
 function vistaCestino() {
@@ -1173,7 +1184,7 @@ function vistaCestino() {
   S.cestino.forEach((s) => {
     h += `<div class="card">${datiCompleti(s.prima, s.tabella)}
       <div class="m canc">🗑 Cancellata il ${quando(s.quando)} da <b>${esc(s.utente_nome || nomeUtente(s.utente))}</b></div>
-      ${tastoRipristina(s)}</div>`;
+      ${tastoRipristina(s)}${S.titolare ? `<div class="a"><button class="btn small rosso" data-a="persempre" data-id="${s.id}">✕ Elimina per sempre</button></div>` : ''}</div>`;
   });
   return h + '</main>';
 }
@@ -1820,9 +1831,17 @@ const AZ = {
       }
       await DB.ripristina(s.id); await caricaDati(); S.cestino = null; if (s.tabella === 'blocco_note') S.blocco = null; render();
       if (rotta().v === 'storico') caricaStorico();
-      if (avviso) await chiedi(`Ripristinata: ${r.nome}. ${avviso}`, 'OK'); else toast(`Ripristinata: ${r.nome}`);
+      if (avviso) await chiedi(`Ripristinata: ${r.nome}. ${avviso}`, 'OK'); else toast(`Ripristinata: ${r.nome || r.titolo || 'nota'}`);
     }
     catch (e) { toast(traduciErrore(e)); }
+  },
+  async persempre(el) {
+    const s = (S.cestino || []).find((x) => String(x.id) === el.dataset.id); if (!s) return;
+    const r = s.prima || {}, nome = r.nome || r.titolo;
+    if (!(await chiedi(`Eliminare per sempre la ${NOME_TAB[s.tabella]}${nome ? ' “' + nome + '”' : ''}${r.data ? ' del ' + breveData(r.data) : ''}? Non si potrà più recuperare.`, 'Elimina per sempre', true))) return;
+    el.disabled = true;
+    try { await DB.eliminaPerSempre(s.id); toast('Eliminata per sempre'); } catch (e) { toast(traduciErrore(e)); }
+    await caricaCestino();
   },
 
   // utenti
